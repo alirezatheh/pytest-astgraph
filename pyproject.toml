@@ -1,0 +1,87 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytest-astgraph"
+version = "0.1.0"
+description = "Zero-DB stateless AST dependency graph combining Python imports and pytest fixtures for fast impact-based test selection, CLI inspection, and MCP integration."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    {name = "Alireza Hosseini", email = "alirezatheh@gmail.com"},
+]
+keywords = [
+    "pytest",
+    "ast",
+    "test-selection",
+    "impact-analysis",
+    "fixtures",
+    "conftest",
+    "mcp",
+    "ci",
+    "dependency-graph",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pytest>=7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.6.0",
+    "mypy>=1.10",
+    "build>=1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/alirezatheh/pytest-astgraph"
+Repository = "https://github.com/alirezatheh/pytest-astgraph"
+Issues = "https://github.com/alirezatheh/pytest-astgraph/issues"
+
+[project.scripts]
+astgraph = "pytest_astgraph.cli:main"
+
+[project.entry-points.pytest11]
+astgraph = "pytest_astgraph.plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pytest_astgraph = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "W", "RUF"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+files = ["src/pytest_astgraph"]
