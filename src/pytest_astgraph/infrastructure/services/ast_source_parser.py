@@ -2,11 +2,9 @@
 
 import ast
 import fnmatch
-import importlib
-import re
-from collections.abc import Callable
+import tomllib
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from pytest_astgraph.application.interfaces.source_parser import ISourceParser
 from pytest_astgraph.domain.module import (
@@ -29,56 +27,8 @@ def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
     return current if isinstance(current, dict) else {}
 
 
-def _parse_toml_fallback(text: str) -> dict[str, Any]:
-    """Parse flat sections, lists, strings, and booleans from TOML text."""
-    result: dict[str, Any] = {}
-    current_section: dict[str, Any] = result
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        sec_match = re.match(r"^\[([A-Za-z0-9_.-]+)\]$", stripped)
-        if sec_match:
-            parts = sec_match.group(1).split(".")
-            target = result
-            for part in parts:
-                nxt = target.setdefault(part, {})
-                if isinstance(nxt, dict):
-                    target = nxt
-            current_section = target
-            continue
-        kv_match = re.match(r"^([A-Za-z0-9_-]+)\s*=\s*(.+)$", stripped)
-        if not kv_match:
-            continue
-        key = kv_match.group(1)
-        val_str = kv_match.group(2).strip()
-        if val_str.startswith("[") and val_str.endswith("]"):
-            items = re.findall(r'"([^"]*)"|\'([^\']*)\'', val_str)
-            current_section[key] = [a or b for a, b in items]
-        elif (val_str.startswith('"') and val_str.endswith('"')) or (
-            val_str.startswith("'") and val_str.endswith("'")
-        ):
-            current_section[key] = val_str[1:-1]
-        elif val_str in ("true", "false"):
-            current_section[key] = val_str == "true"
-    return result
-
-
-def _resolve_toml_loader(
-    module_names: tuple[str, ...] = ("tomllib", "tomli"),
-) -> Callable[[str], Any]:
-    """Return a TOML `loads` callable from stdlib, `tomli`, or fallback."""
-    for mod_name in module_names:
-        try:
-            mod = importlib.import_module(mod_name)
-        except ModuleNotFoundError:
-            continue
-        return cast(Callable[[str], Any], mod.loads)
-    return _parse_toml_fallback
-
-
 def _load_pyproject(root: Path) -> dict[str, Any]:
-    """Load `pyproject.toml` via `tomllib` (3.11+), `tomli`, or fallback."""
+    """Load `pyproject.toml` via the standard-library `tomllib` parser."""
     pyproject_path = root / "pyproject.toml"
     if not pyproject_path.is_file():
         return {}
@@ -87,12 +37,10 @@ def _load_pyproject(root: Path) -> dict[str, Any]:
     except OSError:
         return {}
 
-    loader = _resolve_toml_loader()
     try:
-        data = loader(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        return tomllib.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         return {}
-    return cast(dict[str, Any], data)
 
 
 def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:

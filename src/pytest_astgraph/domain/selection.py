@@ -1,7 +1,7 @@
 """Domain value objects for fail-open policy, selection, and explanations."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pytest_astgraph.domain.module import Edge
 
@@ -38,7 +38,7 @@ class FailOpenConfig:
         *,
         enabled: bool | None = None,
         fail_open_on_dynamic_imports: bool | None = None,
-    ) -> "FailOpenConfig":
+    ) -> Self:
         """Build a `FailOpenConfig` from parsed `[tool.astgraph]` settings.
 
         Args:

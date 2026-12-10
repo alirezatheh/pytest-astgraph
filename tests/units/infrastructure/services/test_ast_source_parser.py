@@ -9,8 +9,6 @@ from pytest_astgraph.infrastructure.services.ast_source_parser import (
     AstSourceParser,
     _load_pyproject,
     _nested_dict,
-    _parse_toml_fallback,
-    _resolve_toml_loader,
 )
 
 
@@ -21,43 +19,33 @@ def _write(root: Path, rel: str, content: str) -> Path:
     return path
 
 
-def test_toml_fallback_and_load_pyproject_edge_cases(
+def test_load_pyproject_valid_and_error_edge_cases(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fallback TOML parser handles sections, lists, strings, and errors."""
-    raw = """
-# Comment line
-ignored_line_without_equals
-tool = "scalar"
+    """`pyproject.toml` loader parses valid TOML and handles errors safely."""
+    assert _load_pyproject(tmp_path) == {}
 
+    pyproject_file = tmp_path / "pyproject.toml"
+    pyproject_file.write_text(
+        """
 [tool.astgraph]
 fail_open = true
-strict = false
-timeout = 30
-single_str = 'hello'
-double_str = "world"
-extra_sentinel_patterns = ["a/*.sql", 'b/*.cfg']
-"""
+extra_sentinel_patterns = ["a/*.sql", "b/*.cfg"]
+""",
+        encoding="utf-8",
+    )
+    parsed = _load_pyproject(tmp_path)
+    assert parsed["tool"]["astgraph"]["fail_open"] is True
+    assert parsed["tool"]["astgraph"]["extra_sentinel_patterns"] == [
+        "a/*.sql",
+        "b/*.cfg",
+    ]
 
-    parsed = _parse_toml_fallback(raw)
-
-    assert parsed["tool"] == "scalar"
-    assert parsed["astgraph"]["fail_open"] is True
-    assert parsed["astgraph"]["strict"] is False
-    assert parsed["astgraph"]["single_str"] == "hello"
-    assert parsed["astgraph"]["double_str"] == "world"
-    assert parsed["astgraph"]["extra_sentinel_patterns"] == ["a/*.sql", "b/*.cfg"]
-
-    assert _resolve_toml_loader(("nonexistent_toml_mod_xyz",)) is _parse_toml_fallback
-
+    pyproject_file.write_text("[invalid toml ===", encoding="utf-8")
     assert _load_pyproject(tmp_path) == {}
 
-    bad_toml = tmp_path / "pyproject.toml"
-    bad_toml.write_text("[invalid toml ===", encoding="utf-8")
-    assert _load_pyproject(tmp_path) == {}
-
-    bad_toml.write_bytes(b"\xff\xfe\xfd")
+    pyproject_file.write_bytes(b"\xff\xfe\xfd")
     assert _load_pyproject(tmp_path) == {}
 
     # Simulate an unreadable pyproject.toml raising OSError on read_bytes.
@@ -583,4 +571,3 @@ class TestWithNestedHelper:
     )
     index_empty_list = parse_project(tmp_path)
     assert "tests/test_edge_ast.py" in index_empty_list.test_files
-

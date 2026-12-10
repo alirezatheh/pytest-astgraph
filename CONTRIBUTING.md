@@ -103,10 +103,10 @@ Install the official **Black Formatter**, **Flake8**, and **isort** extensions. 
 ## Development
 
 ### Setting up the Environment
-Create a virtual environment and install the package with development dependencies:
+The default development Python version is pinned in `.python-version` (Python 3.14), while the package declares compatibility with Python 3.11+ and is tested in CI on Python 3.11 through 3.14. Create a virtual environment and install the package with development dependencies:
 
 ```bash
-python3 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
