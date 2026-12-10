@@ -106,11 +106,13 @@ def pytest_configure(config: pytest.Config) -> None:
     if not enabled:
         return
 
-    from pytest_astgraph.application.mediator import Mediator
+    from pytest_astgraph.application.mediator import (
+        Mediator,
+        ensure_handlers_registered,
+    )
     from pytest_astgraph.application.queries.select_affected_tests_query import (
         SelectAffectedTestsQueryRequest,
     )
-    from pytest_astgraph.di import ensure_configured
 
     changed_list: list[str] | None = None
     if changed_csv is not None:
@@ -126,7 +128,7 @@ def pytest_configure(config: pytest.Config) -> None:
     include_working_tree: bool = not bool(config.getoption("astgraph_no_working_tree"))
 
     root_path = Path(str(config.rootpath)).resolve()
-    ensure_configured()
+    ensure_handlers_registered()
     result = cast(
         "SelectionResult",
         Mediator.send(

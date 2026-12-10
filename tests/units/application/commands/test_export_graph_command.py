@@ -9,8 +9,7 @@ import pytest
 from pytest_astgraph.application.commands.export_graph_command import (
     ExportGraphCommandRequest,
 )
-from pytest_astgraph.application.mediator import Mediator
-from pytest_astgraph.di import ensure_configured
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -47,7 +46,7 @@ def test_export_graph_command_renders_json_dot_and_persists_artifact(
         "from demo.core import VAL\ndef test_val(): assert VAL == 1\n",
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
 
     json_text = Mediator.send(
         ExportGraphCommandRequest(repo_root=tmp_path, output_format="json")

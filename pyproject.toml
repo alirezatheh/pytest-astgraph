@@ -38,7 +38,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "inject>=5.0",
     "pytest>=7.0",
     "typer>=0.12",
 ]

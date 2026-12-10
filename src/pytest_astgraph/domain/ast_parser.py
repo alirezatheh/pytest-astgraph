@@ -1,12 +1,11 @@
-"""Infrastructure AST service for Python imports, re-exports, and fixtures."""
+"""Pure stdlib AST and TOML parsing functions for Python source modules."""
 
 import ast
 import fnmatch
 import tomllib
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
-from pytest_astgraph.application.interfaces.source_parser import ISourceParser
 from pytest_astgraph.domain.module import (
     DEFAULT_TEST_PATTERNS,
     DynamicImportRef,
@@ -16,6 +15,7 @@ from pytest_astgraph.domain.module import (
     PatchRef,
     TestItemDef,
 )
+from pytest_astgraph.domain.selection import FailOpenConfig
 
 
 def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -27,23 +27,55 @@ def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
     return current if isinstance(current, dict) else {}
 
 
-def _load_pyproject(root: Path) -> dict[str, Any]:
-    """Load `pyproject.toml` via the standard-library `tomllib` parser."""
-    pyproject_path = root / "pyproject.toml"
-    if not pyproject_path.is_file():
-        return {}
+def parse_pyproject_toml(text: str) -> dict[str, Any]:
+    """Parse `pyproject.toml` text via standard-library `tomllib.loads`.
+
+    Args:
+        text: UTF-8 TOML text contents.
+
+    Returns:
+        Parsed dictionary, or an empty dictionary if the TOML is invalid.
+    """
     try:
-        raw_bytes = pyproject_path.read_bytes()
-    except OSError:
-        return {}
-
-    try:
-        return tomllib.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
         return {}
 
 
-def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
+def parse_fail_open_toml(
+    text: str,
+    *,
+    enabled: bool | None = None,
+    fail_open_on_dynamic_imports: bool | None = None,
+) -> FailOpenConfig:
+    """Parse `FailOpenConfig` directly from raw `pyproject.toml` text.
+
+    Args:
+        text: UTF-8 TOML text contents.
+        enabled: Optional override for enabling fail-open checks.
+        fail_open_on_dynamic_imports: Optional override for dynamic-import
+            fail-open behavior.
+
+    Returns:
+        A populated `FailOpenConfig` value object.
+    """
+    pyproject = parse_pyproject_toml(text)
+    return FailOpenConfig.from_pyproject(
+        pyproject,
+        enabled=enabled,
+        fail_open_on_dynamic_imports=fail_open_on_dynamic_imports,
+    )
+
+
+def get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
+    """Extract pytest `python_files` patterns from parsed `pyproject.toml`.
+
+    Args:
+        pyproject: Parsed `pyproject.toml` dictionary.
+
+    Returns:
+        Configured filename glob patterns, or `DEFAULT_TEST_PATTERNS`.
+    """
     ini_opts = _nested_dict(pyproject, "tool", "pytest", "ini_options")
     pf = ini_opts.get("python_files")
     if isinstance(pf, str):
@@ -57,8 +89,51 @@ def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
     return DEFAULT_TEST_PATTERNS
 
 
-def _is_test_filename(filename: str, patterns: tuple[str, ...]) -> bool:
+def is_test_filename(filename: str, patterns: tuple[str, ...]) -> bool:
+    """Return True if `filename` matches any pytest test-file glob pattern.
+
+    Args:
+        filename: Base filename without directory components.
+        patterns: Tuple of fnmatch glob patterns.
+
+    Returns:
+        True when `filename` matches at least one pattern.
+    """
     return any(fnmatch.fnmatch(filename, pat) for pat in patterns)
+
+
+def resolve_relative_module(
+    current_module: str | None,
+    *,
+    is_package_init: bool,
+    target_module: str | None,
+    level: int,
+) -> str | None:
+    """Resolve an absolute or relative import target to a dotted module name.
+
+    Args:
+        current_module: Dotted name of the importing module, if known.
+        is_package_init: Whether the importing module is a package `__init__`.
+        target_module: Optional module suffix on the import statement.
+        level: Number of leading dots (`0` for absolute imports).
+
+    Returns:
+        Resolved dotted module name, or `None` if resolution escapes root.
+    """
+    if level == 0:
+        return target_module
+    if not current_module:
+        return None
+    pkg_parts = (
+        current_module.split(".") if is_package_init else current_module.split(".")[:-1]
+    )
+    up = level - 1
+    if up > len(pkg_parts):
+        return None
+    anchor = pkg_parts[: len(pkg_parts) - up]
+    if target_module:
+        return ".".join([*anchor, target_module])
+    return ".".join(anchor) if anchor else None
 
 
 def _is_type_checking_test(test: ast.expr) -> bool:
@@ -516,29 +591,28 @@ def _collect_top_level_imports(
     return found
 
 
-def _parse_single_module(
-    file_path: Path,
+def parse_python_source(
+    source: str,
+    *,
     rel_path: str,
-    module_names: tuple[str, ...],
-    test_patterns: tuple[str, ...],
+    module_names: tuple[str, ...] = (),
+    test_patterns: tuple[str, ...] = DEFAULT_TEST_PATTERNS,
 ) -> ModuleInfo:
-    """Parse a single Python file into a ModuleInfo instance."""
-    filename = file_path.name
+    """Parse Python source text into a `ModuleInfo` without filesystem I/O.
+
+    Args:
+        source: UTF-8 Python source code to parse.
+        rel_path: Repo-relative POSIX path identifying the module.
+        module_names: Candidate dotted module names for this module.
+        test_patterns: Filename glob patterns identifying test files.
+
+    Returns:
+        Populated `ModuleInfo`, recording `parse_error` on syntax errors.
+    """
+    filename = PurePosixPath(rel_path).name
     is_package_init = filename == "__init__.py"
     is_conftest = filename == "conftest.py"
-    is_test_file = (not is_conftest) and _is_test_filename(filename, test_patterns)
-
-    try:
-        source = file_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return ModuleInfo(
-            rel_path=rel_path,
-            module_names=module_names,
-            is_package_init=is_package_init,
-            is_conftest=is_conftest,
-            is_test_file=is_test_file,
-            parse_error=str(exc),
-        )
+    is_test_file = (not is_conftest) and is_test_filename(filename, test_patterns)
 
     try:
         tree = ast.parse(source, filename=rel_path)
@@ -1011,30 +1085,3 @@ def _freeze_attr_map(
         for k, vals in mp.items():
             merged.setdefault(k, set()).update(vals)
     return {k: frozenset(v) for k, v in merged.items()}
-
-
-class AstSourceParser(ISourceParser):
-    """Python AST and TOML implementation of `ISourceParser`."""
-
-    def load_pyproject(self, root: Path) -> dict[str, Any]:
-        """Implementation of abstract method."""
-        return _load_pyproject(root)
-
-    def get_test_file_patterns(self, pyproject: dict[str, Any]) -> tuple[str, ...]:
-        """Implementation of abstract method."""
-        return _get_test_file_patterns(pyproject)
-
-    def parse_module(
-        self,
-        file_path: Path,
-        rel_path: str,
-        module_names: tuple[str, ...],
-        test_patterns: tuple[str, ...],
-    ) -> ModuleInfo:
-        """Implementation of abstract method."""
-        return _parse_single_module(
-            file_path,
-            rel_path,
-            module_names,
-            test_patterns,
-        )

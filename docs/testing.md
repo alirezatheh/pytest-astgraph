@@ -54,29 +54,26 @@ Tests under `tests/integration/` are automatically marked with `@pytest.mark.int
 `tests/units/` and `tests/integration/` mirror `src/pytest_astgraph/` down the directory tree:
 
 ```text
-src/pytest_astgraph/                        tests/units/                                tests/integration/
-├── __init__.py                             ├── test_package.py                         │
-├── __main__.py                             ├── test_di.py                              │
-├── di.py                                   │                                           │
-├── domain/                                 ├── domain/                                 │
-│   ├── enums.py                            │   ├── test_architecture_boundaries.py     │
-│   ├── exceptions.py                       │   ├── test_dependency_graph_domain_service.py
-│   ├── module.py                           │   └── test_selection.py                   │
-│   ├── selection.py                        │                                           │
-│   └── dependency_graph_domain_service.py  │                                           │
-├── application/                            ├── application/                            ├── application/
-│   ├── mediator.py                         │   ├── test_mediator.py                    │   └── queries/
-│   ├── commands/                           │   ├── commands/                           │       └── test_select_affected_tests_query.py
-│   ├── queries/                            │   ├── queries/                            │
-│   ├── interfaces/                         │   ├── interfaces/                         │
-│   └── repositories/                       │   └── repositories/                       │
-├── infrastructure/                         ├── infrastructure/                         ├── infrastructure/
-│   ├── services/                           │   ├── services/                           │   └── services/
-│   └── repositories/                       │   └── repositories/                       │       └── test_git_diff_reader.py
-└── presentation/                           └── presentation/                           └── presentation/
-    ├── cli.py                                  ├── test_cli.py                             ├── test_cli.py
-    ├── plugin.py                               └── test_mcp_server.py                      ├── test_mcp_server.py
-    └── mcp_server.py                                                                       └── test_plugin.py
+src/pytest_astgraph/                        tests/units/                                    tests/integration/
+├── __init__.py                             ├── test_package.py                             │
+├── __main__.py                             │                                               │
+├── domain/                                 ├── domain/                                     │
+│   ├── enums.py                            │   ├── test_architecture_boundaries.py         │
+│   ├── exceptions.py                       │   ├── test_ast_parser.py                      │
+│   ├── module.py                           │   ├── test_dependency_graph_domain_service.py │
+│   ├── selection.py                        │   ├── test_graph_serializer.py                │
+│   ├── ast_parser.py                       │   └── test_selection.py                       │
+│   ├── graph_serializer.py                 │                                               │
+│   └── dependency_graph_domain_service.py  │                                               │
+├── application/                            ├── application/                                ├── application/
+│   ├── mediator.py                         │   ├── test_mediator.py                        │   ├── queries/
+│   ├── commands/                           │   ├── commands/                               │   │   └── test_select_affected_tests_query.py
+│   ├── queries/                            │   ├── queries/                                │   └── services/
+│   └── services/                           │   └── services/                               │       └── test_git_diff.py
+└── presentation/                           └── presentation/                               └── presentation/
+    ├── cli.py                                  ├── test_cli.py                                 ├── test_cli.py
+    ├── plugin.py                               └── test_mcp_server.py                          ├── test_mcp_server.py
+    └── mcp_server.py                                                                           └── test_plugin.py
 ```
 
 Placement is enforced by `.venv/bin/python local/precommit/check_test_layout.py` and the `test-layout` pre-commit hook.
@@ -92,7 +89,7 @@ Placement is enforced by `.venv/bin/python local/precommit/check_test_layout.py`
 
 ### No Hand-Written Test Doubles
 - Never build bespoke `_Fake*`, `_Stub*`, or `Mock*` classes in tests.
-- Construct real domain and infrastructure objects (`AstSourceParser`, `GitDiffReader`, `DependencyGraph`, `build_graph`, `select_affected_tests`, `explain_test_impact`, `handle_request`), real temporary directories via `tmp_path`, real `git` repositories, and real pytest sessions via `pytester`.
+- Construct real domain and application objects (`parse_python_source`, `scan_project`, `get_changed_files`, `DependencyGraph`, `build_graph`, `select_affected_tests`, `explain_test_impact`, `handle_request`), real temporary directories via `tmp_path`, real `git` repositories, and real pytest sessions via `pytester`.
 - When testing an external error condition that real fixtures cannot reliably trigger (such as a missing `git` binary or unreadable file), patch only that narrow external boundary with `monkeypatch` and add a standalone comment above explaining why.
 
 ---
@@ -109,7 +106,7 @@ Placement is enforced by `.venv/bin/python local/precommit/check_test_layout.py`
 CI executes this script to ensure the report stays healthy. Use the top-20 table as an advisory signal to spot functions that should be decomposed before they accumulate fragile branches.
 
 ### Advisory Mutation Testing
-100% coverage confirms that every line and branch executed, not that assertions would catch subtle logic mutations (flipped comparisons, off-by-one slices, swapped defaults). For high-impact changes in `domain/dependency_graph_domain_service.py`, `infrastructure/services/ast_source_parser.py`, or `application/queries/select_affected_tests_query.py`, run mutation testing (for example with `mutmut`) locally as an advisory check and strengthen any assertion that allows a realistic mutant to survive.
+100% coverage confirms that every line and branch executed, not that assertions would catch subtle logic mutations (flipped comparisons, off-by-one slices, swapped defaults). For high-impact changes in `domain/dependency_graph_domain_service.py`, `domain/ast_parser.py`, or `application/queries/select_affected_tests_query.py`, run mutation testing (for example with `mutmut`) locally as an advisory check and strengthen any assertion that allows a realistic mutant to survive.
 
 ---
 

@@ -8,9 +8,10 @@ if TYPE_CHECKING:
     from pytest_astgraph.application.commands.export_graph_command import (
         ExportGraphCommandRequest,
     )
-    from pytest_astgraph.application.interfaces.git_diff_reader import IGitDiffReader
-    from pytest_astgraph.application.interfaces.source_parser import ISourceParser
-    from pytest_astgraph.application.mediator import Mediator
+    from pytest_astgraph.application.mediator import (
+        Mediator,
+        ensure_handlers_registered,
+    )
     from pytest_astgraph.application.queries.build_dependency_graph_query import (
         BuildDependencyGraphQueryRequest,
     )
@@ -20,16 +21,11 @@ if TYPE_CHECKING:
     from pytest_astgraph.application.queries.select_affected_tests_query import (
         SelectAffectedTestsQueryRequest,
     )
-    from pytest_astgraph.application.repositories.graph_artifact_repository import (
-        IGraphArtifactRepository,
-    )
-    from pytest_astgraph.application.repositories.project_index_repository import (
-        IProjectIndexRepository,
-    )
-    from pytest_astgraph.di import (
-        DIContainer,
-        ensure_configured,
-        override_dependencies,
+    from pytest_astgraph.application.services.git_diff import get_changed_files
+    from pytest_astgraph.application.services.project_scanner import scan_project
+    from pytest_astgraph.domain.ast_parser import (
+        parse_fail_open_toml,
+        parse_python_source,
     )
     from pytest_astgraph.domain.dependency_graph_domain_service import (
         DependencyGraph,
@@ -37,74 +33,65 @@ if TYPE_CHECKING:
     )
     from pytest_astgraph.domain.enums import EdgeKind, NodeKind
     from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
-    from pytest_astgraph.domain.module import Edge, ProjectIndex
+    from pytest_astgraph.domain.graph_serializer import (
+        serialize_graph_dot,
+        serialize_graph_json,
+    )
+    from pytest_astgraph.domain.module import (
+        Edge,
+        FixtureDef,
+        ModuleInfo,
+        ProjectIndex,
+        TestItemDef,
+    )
     from pytest_astgraph.domain.selection import (
         FailOpenConfig,
         ImpactExplanation,
         SelectionResult,
     )
-    from pytest_astgraph.infrastructure.repositories.file_graph_artifact_repository import (  # noqa: E501
-        FileGraphArtifactRepository,
-    )
-    from pytest_astgraph.infrastructure.repositories.filesystem_project_index_repository import (  # noqa: E501
-        FilesystemProjectIndexRepository,
-    )
-    from pytest_astgraph.infrastructure.services.ast_source_parser import (
-        AstSourceParser,
-    )
-    from pytest_astgraph.infrastructure.services.git_diff_reader import (
-        GitDiffReader,
-        get_changed_files,
-    )
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "AstSourceParser",
     "BuildDependencyGraphQueryRequest",
-    "DIContainer",
     "DependencyGraph",
     "Edge",
     "EdgeKind",
     "ExplainTestImpactQueryRequest",
     "ExportGraphCommandRequest",
     "FailOpenConfig",
-    "FileGraphArtifactRepository",
-    "FilesystemProjectIndexRepository",
+    "FixtureDef",
     "GitDiffError",
-    "GitDiffReader",
-    "IGitDiffReader",
-    "IGraphArtifactRepository",
-    "IProjectIndexRepository",
-    "ISourceParser",
     "ImpactExplanation",
     "Mediator",
+    "ModuleInfo",
     "NodeKind",
     "ProjectIndex",
     "SelectAffectedTestsQueryRequest",
     "SelectionResult",
     "TargetNotFoundError",
+    "TestItemDef",
     "__version__",
     "build_dependency_graph",
     "build_graph",
-    "ensure_configured",
+    "ensure_handlers_registered",
     "explain_test_impact",
+    "export_graph",
     "get_changed_files",
-    "override_dependencies",
+    "parse_fail_open_toml",
     "parse_project",
+    "parse_python_source",
+    "scan_project",
     "select_affected_tests",
+    "serialize_graph_dot",
+    "serialize_graph_json",
 ]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    "AstSourceParser": (
-        "pytest_astgraph.infrastructure.services.ast_source_parser",
-        "AstSourceParser",
-    ),
     "BuildDependencyGraphQueryRequest": (
         "pytest_astgraph.application.queries.build_dependency_graph_query",
         "BuildDependencyGraphQueryRequest",
     ),
-    "DIContainer": ("pytest_astgraph.di", "DIContainer"),
     "DependencyGraph": (
         "pytest_astgraph.domain.dependency_graph_domain_service",
         "DependencyGraph",
@@ -120,43 +107,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "ExportGraphCommandRequest",
     ),
     "FailOpenConfig": ("pytest_astgraph.domain.selection", "FailOpenConfig"),
-    "FileGraphArtifactRepository": (
-        "pytest_astgraph.infrastructure.repositories.file_graph_artifact_repository",
-        "FileGraphArtifactRepository",
-    ),
-    "FilesystemProjectIndexRepository": (
-        (
-            "pytest_astgraph.infrastructure.repositories"
-            ".filesystem_project_index_repository"
-        ),
-        "FilesystemProjectIndexRepository",
-    ),
+    "FixtureDef": ("pytest_astgraph.domain.module", "FixtureDef"),
     "GitDiffError": ("pytest_astgraph.domain.exceptions", "GitDiffError"),
-    "GitDiffReader": (
-        "pytest_astgraph.infrastructure.services.git_diff_reader",
-        "GitDiffReader",
-    ),
-    "IGitDiffReader": (
-        "pytest_astgraph.application.interfaces.git_diff_reader",
-        "IGitDiffReader",
-    ),
-    "IGraphArtifactRepository": (
-        "pytest_astgraph.application.repositories.graph_artifact_repository",
-        "IGraphArtifactRepository",
-    ),
-    "IProjectIndexRepository": (
-        "pytest_astgraph.application.repositories.project_index_repository",
-        "IProjectIndexRepository",
-    ),
-    "ISourceParser": (
-        "pytest_astgraph.application.interfaces.source_parser",
-        "ISourceParser",
-    ),
     "ImpactExplanation": (
         "pytest_astgraph.domain.selection",
         "ImpactExplanation",
     ),
     "Mediator": ("pytest_astgraph.application.mediator", "Mediator"),
+    "ModuleInfo": ("pytest_astgraph.domain.module", "ModuleInfo"),
     "NodeKind": ("pytest_astgraph.domain.enums", "NodeKind"),
     "ProjectIndex": ("pytest_astgraph.domain.module", "ProjectIndex"),
     "SelectAffectedTestsQueryRequest": (
@@ -168,51 +126,49 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "pytest_astgraph.domain.exceptions",
         "TargetNotFoundError",
     ),
+    "TestItemDef": ("pytest_astgraph.domain.module", "TestItemDef"),
     "build_graph": (
         "pytest_astgraph.domain.dependency_graph_domain_service",
         "build_graph",
     ),
-    "ensure_configured": ("pytest_astgraph.di", "ensure_configured"),
+    "ensure_handlers_registered": (
+        "pytest_astgraph.application.mediator",
+        "ensure_handlers_registered",
+    ),
     "get_changed_files": (
-        "pytest_astgraph.infrastructure.services.git_diff_reader",
+        "pytest_astgraph.application.services.git_diff",
         "get_changed_files",
     ),
-    "override_dependencies": ("pytest_astgraph.di", "override_dependencies"),
+    "parse_fail_open_toml": (
+        "pytest_astgraph.domain.ast_parser",
+        "parse_fail_open_toml",
+    ),
+    "parse_python_source": (
+        "pytest_astgraph.domain.ast_parser",
+        "parse_python_source",
+    ),
+    "scan_project": (
+        "pytest_astgraph.application.services.project_scanner",
+        "scan_project",
+    ),
+    "serialize_graph_dot": (
+        "pytest_astgraph.domain.graph_serializer",
+        "serialize_graph_dot",
+    ),
+    "serialize_graph_json": (
+        "pytest_astgraph.domain.graph_serializer",
+        "serialize_graph_json",
+    ),
 }
 
 
-def _dispatch(
-    request: Any,
-    *,
-    index_repository: "IProjectIndexRepository | None" = None,
-    source_parser: "ISourceParser | None" = None,
-    diff_reader: "IGitDiffReader | None" = None,
-) -> Any:
-    from pytest_astgraph.application.interfaces.git_diff_reader import IGitDiffReader
-    from pytest_astgraph.application.mediator import Mediator
-    from pytest_astgraph.application.repositories.project_index_repository import (
-        IProjectIndexRepository,
+def _dispatch(request: Any) -> Any:
+    from pytest_astgraph.application.mediator import (
+        Mediator,
+        ensure_handlers_registered,
     )
-    from pytest_astgraph.di import ensure_configured, override_dependencies
 
-    base = ensure_configured()
-    overrides: dict[type[Any], Any] = {}
-    if index_repository is not None:
-        overrides[IProjectIndexRepository] = index_repository
-    elif source_parser is not None:
-        from pytest_astgraph.infrastructure.repositories import (
-            filesystem_project_index_repository as fs_repo_mod,
-        )
-
-        overrides[IProjectIndexRepository] = (
-            fs_repo_mod.FilesystemProjectIndexRepository(source_parser=source_parser)
-        )
-    if diff_reader is not None:
-        overrides[IGitDiffReader] = diff_reader
-
-    if overrides:
-        with override_dependencies(base.override(overrides)):
-            return Mediator.send(request)
+    ensure_handlers_registered()
     return Mediator.send(request)
 
 
@@ -220,51 +176,32 @@ def parse_project(
     root: str | Path,
     *,
     exclude_dirs: "frozenset[str] | None" = None,
-    index_repository: "IProjectIndexRepository | None" = None,
 ) -> "ProjectIndex":
     """Walk and AST-parse all Python files in a repository.
 
     Args:
         root: Path to the repository root directory.
         exclude_dirs: Optional directory names excluded from traversal.
-        index_repository: Optional `IProjectIndexRepository` override.
 
     Returns:
         A populated `ProjectIndex` for the repository.
     """
-    import inject
-
-    from pytest_astgraph.application.repositories.project_index_repository import (
-        IProjectIndexRepository,
-    )
-    from pytest_astgraph.di import ensure_configured
+    from pytest_astgraph.application.services.project_scanner import scan_project
     from pytest_astgraph.domain.module import DEFAULT_EXCLUDE_DIRS
 
-    if index_repository is None:
-        ensure_configured()
-        repo = cast(
-            "IProjectIndexRepository",
-            inject.instance(IProjectIndexRepository),
-        )
-    else:
-        repo = index_repository
     effective_excludes = DEFAULT_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs
-    return repo.load_index(root, exclude_dirs=effective_excludes)
+    return scan_project(root, exclude_dirs=effective_excludes)
 
 
 def build_dependency_graph(
     repo_root: str | Path,
     *,
-    index_repository: "IProjectIndexRepository | None" = None,
-    source_parser: "ISourceParser | None" = None,
     include_type_checking: bool = False,
 ) -> "DependencyGraph":
     """Parse a repository and build its unified AST dependency graph.
 
     Args:
         repo_root: Path to the Python repository root.
-        index_repository: Optional `IProjectIndexRepository` override.
-        source_parser: Optional `ISourceParser` override.
         include_type_checking: Include imports inside `if TYPE_CHECKING:`.
 
     Returns:
@@ -280,9 +217,7 @@ def build_dependency_graph(
             BuildDependencyGraphQueryRequest(
                 repo_root=repo_root,
                 include_type_checking=include_type_checking,
-            ),
-            index_repository=index_repository,
-            source_parser=source_parser,
+            )
         ),
     )
 
@@ -300,10 +235,6 @@ def select_affected_tests(
     fail_open_on_dynamic_imports: bool | None = None,
     include_type_checking: bool = False,
     graph: "DependencyGraph | None" = None,
-    index_repository: "IProjectIndexRepository | None" = None,
-    source_parser: "ISourceParser | None" = None,
-    diff_reader: "IGitDiffReader | None" = None,
-    git_diff_reader: "IGitDiffReader | None" = None,
 ) -> "SelectionResult":
     """Build or reuse the AST graph and select impacted pytest tests.
 
@@ -319,10 +250,6 @@ def select_affected_tests(
         fail_open_on_dynamic_imports: Fail open on unresolved dynamic imports.
         include_type_checking: Include imports inside `if TYPE_CHECKING:`.
         graph: Optional pre-built `DependencyGraph` to reuse.
-        index_repository: Optional `IProjectIndexRepository` override.
-        source_parser: Optional `ISourceParser` override.
-        diff_reader: Optional `IGitDiffReader` override.
-        git_diff_reader: Backwards-compatible alias for `diff_reader`.
 
     Returns:
         `SelectionResult` containing selected/skipped tests and diagnostics.
@@ -346,10 +273,7 @@ def select_affected_tests(
                 fail_open_on_dynamic_imports=fail_open_on_dynamic_imports,
                 include_type_checking=include_type_checking,
                 graph=graph,
-            ),
-            index_repository=index_repository,
-            source_parser=source_parser,
-            diff_reader=diff_reader or git_diff_reader,
+            )
         ),
     )
 
@@ -363,10 +287,6 @@ def explain_test_impact(
     include_working_tree: bool = True,
     include_type_checking: bool = False,
     graph: "DependencyGraph | None" = None,
-    index_repository: "IProjectIndexRepository | None" = None,
-    source_parser: "ISourceParser | None" = None,
-    diff_reader: "IGitDiffReader | None" = None,
-    git_diff_reader: "IGitDiffReader | None" = None,
 ) -> "ImpactExplanation":
     """Explain why `target` is or is not impacted by a set of changed files.
 
@@ -374,14 +294,10 @@ def explain_test_impact(
         repo_root: Path to the Python repository root.
         target: Test file path or pytest node ID to explain.
         changed_files: Optional explicit changed paths bypassing git.
-        diff_ref: Optional git diff ref or commit range.
+        diff_ref: Optional git diff ref or range.
         include_working_tree: Include staged, unstaged, and untracked files.
         include_type_checking: Include imports inside `if TYPE_CHECKING:`.
         graph: Optional pre-built `DependencyGraph` to reuse.
-        index_repository: Optional `IProjectIndexRepository` override.
-        source_parser: Optional `ISourceParser` override.
-        diff_reader: Optional `IGitDiffReader` override.
-        git_diff_reader: Backwards-compatible alias for `diff_reader`.
 
     Returns:
         `ImpactExplanation` detailing whether and why `target` is impacted.
@@ -401,10 +317,42 @@ def explain_test_impact(
                 include_working_tree=include_working_tree,
                 include_type_checking=include_type_checking,
                 graph=graph,
-            ),
-            index_repository=index_repository,
-            source_parser=source_parser,
-            diff_reader=diff_reader or git_diff_reader,
+            )
+        ),
+    )
+
+
+def export_graph(
+    repo_root: str | Path,
+    *,
+    output_format: Literal["json", "dot"] = "json",
+    output_path: str | Path | None = None,
+    include_type_checking: bool = False,
+) -> str:
+    """Serialize a repository dependency graph and optionally save it.
+
+    Args:
+        repo_root: Path to the Python repository root.
+        output_format: Output format (`json` or `dot`).
+        output_path: Optional file path where the serialized graph is written.
+        include_type_checking: Include imports inside `if TYPE_CHECKING:`.
+
+    Returns:
+        Serialized JSON or Graphviz DOT graph text.
+    """
+    from pytest_astgraph.application.commands.export_graph_command import (
+        ExportGraphCommandRequest,
+    )
+
+    return cast(
+        str,
+        _dispatch(
+            ExportGraphCommandRequest(
+                repo_root=repo_root,
+                output_format=output_format,
+                output_path=output_path,
+                include_type_checking=include_type_checking,
+            )
         ),
     )
 

@@ -5,14 +5,13 @@ from typing import Any, cast
 
 import pytest
 
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 from pytest_astgraph.application.queries.build_dependency_graph_query import (
     BuildDependencyGraphQueryRequest,
 )
 from pytest_astgraph.application.queries.select_affected_tests_query import (
     SelectAffectedTestsQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 from pytest_astgraph.domain.exceptions import GitDiffError
 from pytest_astgraph.domain.selection import FailOpenConfig
 
@@ -48,7 +47,7 @@ def test_select_affected_tests_query_execution_and_git_error_policy(
         "from demo.core import VAL\ndef test_val(): assert VAL == 1\n",
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
     prebuilt = Mediator.send(BuildDependencyGraphQueryRequest(repo_root=tmp_path))
 
     res_prebuilt = Mediator.send(

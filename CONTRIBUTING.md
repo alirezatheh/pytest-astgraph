@@ -54,7 +54,7 @@ For all code files we use a maximum line length of `88`.
 - When defining an abstract interface (`ABC`), write the full docstring (summary, `Args`, `Returns`, `Raises`) on the abstract method; concrete overrides carry `"""Implementation of abstract method."""` with any implementation notes placed as standalone comments inside the body.
 - Wrap parameter and entity names in single backticks (`` `name` ``) in docstrings and comments.
 - Use absolute imports for local modules under `src/` (for example, `from pytest_astgraph.domain.dependency_graph_domain_service import DependencyGraph`).
-- Follow the Clean Architecture layer boundaries documented in [docs/architecture.md](docs/architecture.md): `domain` imports only standard library modules, `application` imports only `domain`, stdlib, and `inject`, `infrastructure` implements `application/interfaces/` and `application/repositories/`, `di.py` wires bindings and registers CQRS handlers, and `presentation` dispatches requests via `Mediator`.
+- Follow the Clean Architecture layer boundaries documented in [docs/architecture.md](docs/architecture.md): `domain/` imports only pure standard library modules with zero filesystem or subprocess I/O, `application/` imports only `domain/` and stdlib (CQRS commands, queries, `Mediator`, and stdlib helpers under `application/services/`), and `presentation/` dispatches requests via `Mediator` without importing `application/services/`. There is no `infrastructure/` or `repositories/` layer because `pytest-astgraph` has no database and uses no third-party runtime libraries outside presentation.
 - Use `pathlib` instead of `os.path`.
 - Use `os.getenv` instead of reading from `os.environ`.
 - Use [Typer](https://typer.tiangolo.com/) for CLI tools instead of `argparse` or `click` (stdlib-only hook and devtool scripts under `local/precommit/` and `local/devtools/` are exempt).
@@ -84,7 +84,7 @@ See [docs/testing.md](docs/testing.md) for the complete TDD workflow, 100% line 
 - Never add `@pytest.mark.integration` by hand; `tests/conftest.py` applies it automatically to every test under `tests/integration/`.
 - Write plain module-level test functions with PEP 484 annotations and Google-style docstrings. Never group tests inside `class Test...` containers; put shared setup in `conftest.py` fixtures.
 - Structure tests using Arrange, Act, Assert (AAA) with descriptive names that state the scenario and expected behavior.
-- Use real objects (`AstSourceParser`, `GitDiffReader`, `DependencyGraph`, `select_affected_tests`, temporary git repos via `tmp_path`, pytest's `pytester`) instead of hand-written doubles. Only patch narrow external boundaries when unavoidable, with a standalone comment explaining why.
+- Use real objects (`parse_python_source`, `scan_project`, `get_changed_files`, `DependencyGraph`, `select_affected_tests`, temporary git repos via `tmp_path`, pytest's `pytester`) instead of hand-written doubles. Only patch narrow external boundaries when unavoidable, with a standalone comment explaining why.
 - Cover 100% of lines and branches cleanly within the per-test time budget:
   ```bash
   .venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget

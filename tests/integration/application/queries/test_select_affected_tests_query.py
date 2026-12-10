@@ -3,11 +3,10 @@
 import subprocess
 from pathlib import Path
 
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 from pytest_astgraph.application.queries.select_affected_tests_query import (
     SelectAffectedTestsQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -79,7 +78,7 @@ def test_select_with_git_history_commit_range_and_working_tree(
 ) -> None:
     """Selection tracks commit history, commit ranges, and working tree."""
     _init_sample_git_repo(tmp_path)
-    ensure_configured()
+    ensure_handlers_registered()
 
     _write(tmp_path, "src/demo/math_ops.py", "def add(a, b): return a + b + 0\n")
     _git(tmp_path, "add", "src/demo/math_ops.py")
@@ -153,7 +152,7 @@ def test_select_with_git_history_commit_range_and_working_tree(
 def test_select_with_git_rename_and_extra_sentinel(tmp_path: Path) -> None:
     """Selection catches git renames and `pyproject.toml` extra sentinels."""
     _init_sample_git_repo(tmp_path)
-    ensure_configured()
+    ensure_handlers_registered()
     _write(
         tmp_path,
         "pyproject.toml",

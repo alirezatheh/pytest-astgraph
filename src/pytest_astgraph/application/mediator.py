@@ -1,9 +1,19 @@
 """Mediator pattern dispatching CQRS command and query requests to handlers."""
 
+import importlib
 import inspect
 from typing import Any, TypeVar
 
 __handlers__: dict[Any, type[Any]] = {}
+
+_HANDLER_MODULES: tuple[str, ...] = (
+    "pytest_astgraph.application.commands.export_graph_command",
+    "pytest_astgraph.application.queries.build_dependency_graph_query",
+    "pytest_astgraph.application.queries.select_affected_tests_query",
+    "pytest_astgraph.application.queries.explain_test_impact_query",
+)
+
+_handlers_registered = False
 
 HandlerT = TypeVar("HandlerT")
 
@@ -124,3 +134,17 @@ class Mediator:
             Dictionary mapping request classes to handler classes.
         """
         return dict(__handlers__)
+
+
+def register_handlers() -> None:
+    """Import CQRS command and query modules to register Mediator handlers."""
+    global _handlers_registered
+    for module_name in _HANDLER_MODULES:
+        importlib.import_module(module_name)
+    _handlers_registered = True
+
+
+def ensure_handlers_registered() -> None:
+    """Ensure all built-in CQRS command and query handlers are registered."""
+    if not _handlers_registered:
+        register_handlers()

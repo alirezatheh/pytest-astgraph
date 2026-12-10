@@ -24,7 +24,8 @@ Tests under `tests/integration/` receive `@pytest.mark.integration` automaticall
 ## Step 2 — Place the File Where Its Subject Lives
 `tests/units/` and `tests/integration/` mirror `src/pytest_astgraph/` down the directory tree:
 - Tests for `src/pytest_astgraph/domain/dependency_graph_domain_service.py` go in `tests/units/domain/test_dependency_graph_domain_service.py`.
-- Tests for `src/pytest_astgraph/infrastructure/services/ast_source_parser.py` go in `tests/units/infrastructure/services/test_ast_source_parser.py`.
+- Tests for `src/pytest_astgraph/domain/ast_parser.py` go in `tests/units/domain/test_ast_parser.py`.
+- Tests for `src/pytest_astgraph/application/services/project_scanner.py` go in `tests/units/application/services/test_project_scanner.py`.
 - Integration tests for `src/pytest_astgraph/presentation/cli.py` go in `tests/integration/presentation/test_cli.py`.
 
 Run the layout check to confirm placement:
@@ -44,7 +45,7 @@ Run the layout check to confirm placement:
 - Put shared setup in `conftest.py` fixtures rather than class attributes or helper methods.
 
 ### No Hand-Written Test Doubles
-- Use real `AstSourceParser`, `GitDiffReader`, `DependencyGraph`, `build_graph`, `select_affected_tests`, `explain_test_impact`, `FailOpenConfig`, `handle_request`, `tmp_path` directories, real `git init` / `git commit` repos, and pytest's `pytester` fixture instead of `_Fake*`/`_Stub*`/`Mock*` classes.
+- Use real `parse_python_source`, `scan_project`, `get_changed_files`, `DependencyGraph`, `build_graph`, `select_affected_tests`, `explain_test_impact`, `FailOpenConfig`, `handle_request`, `tmp_path` directories, real `git init` / `git commit` repos, and pytest's `pytester` fixture instead of `_Fake*`/`_Stub*`/`Mock*` classes.
 - Only patch a narrow external boundary (such as simulating a missing `git` executable) on a real call with `monkeypatch`, and add a standalone comment above explaining why.
 - Never patch the unit under test to fake its own behavior.
 

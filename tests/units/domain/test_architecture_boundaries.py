@@ -10,14 +10,38 @@ from pytest_astgraph.application.commands.base import (
     AsyncCommandHandler,
     CommandHandler,
 )
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 from pytest_astgraph.application.queries.base import (
     AsyncQueryHandler,
     QueryHandler,
 )
-from pytest_astgraph.di import register_handlers
 
 PACKAGE_ROOT = Path(pytest_astgraph.__file__).resolve().parent
+
+_FORBIDDEN_DOMAIN_IO_METHODS: frozenset[str] = frozenset(
+    {
+        "exists",
+        "glob",
+        "is_dir",
+        "is_file",
+        "iterdir",
+        "lstat",
+        "mkdir",
+        "open",
+        "read_bytes",
+        "read_text",
+        "rename",
+        "replace",
+        "resolve",
+        "rglob",
+        "rmdir",
+        "stat",
+        "touch",
+        "unlink",
+        "write_bytes",
+        "write_text",
+    }
+)
 
 
 def _imported_roots(layer: str) -> dict[str, set[str]]:
@@ -73,15 +97,15 @@ def _load_classes_under(
 
 
 def test_domain_imports_no_outer_layers_or_io_frameworks() -> None:
-    """`domain/` depends only on stdlib, never outer layers, DI, or I/O."""
+    """`domain/` depends only on pure stdlib, never outer layers or I/O."""
     imported = _imported_roots("domain")
     forbidden = (
         "pytest_astgraph.application",
-        "pytest_astgraph.infrastructure",
         "pytest_astgraph.presentation",
-        "pytest_astgraph.di",
         "inject",
+        "io",
         "os",
+        "shutil",
         "subprocess",
         "pytest",
         "typer",
@@ -90,14 +114,38 @@ def test_domain_imports_no_outer_layers_or_io_frameworks() -> None:
     assert _violating_imports(imported, forbidden) == []
 
 
-def test_application_imports_only_domain_stdlib_and_inject() -> None:
-    """`application/` never imports outer layers or `di`."""
+def test_domain_performs_no_filesystem_io() -> None:
+    """`domain/` never calls `open(...)` or filesystem `Path` I/O methods."""
+    domain_dir = PACKAGE_ROOT / "domain"
+    violations: list[str] = []
+
+    for path in sorted(domain_dir.rglob("*.py")):
+        rel = path.relative_to(PACKAGE_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "open":
+                violations.append(f"{rel}:{node.lineno} calls open()")
+            elif (
+                isinstance(func, ast.Attribute)
+                and func.attr in _FORBIDDEN_DOMAIN_IO_METHODS
+            ):
+                # Allow `str.replace(...)` string transformations in domain.
+                if func.attr == "replace":
+                    continue
+                violations.append(f"{rel}:{node.lineno} calls .{func.attr}()")
+
+    assert violations == []
+
+
+def test_application_imports_no_presentation_or_di() -> None:
+    """`application/` never imports `presentation/`, frameworks, or DI."""
     imported = _imported_roots("application")
     forbidden = (
-        "pytest_astgraph.infrastructure",
         "pytest_astgraph.presentation",
-        "pytest_astgraph.di",
-        "subprocess",
+        "inject",
         "pytest",
         "typer",
     )
@@ -105,69 +153,40 @@ def test_application_imports_only_domain_stdlib_and_inject() -> None:
     assert _violating_imports(imported, forbidden) == []
 
 
-def test_infrastructure_never_imports_presentation_or_cli_frameworks() -> None:
-    """`infrastructure/` never imports `presentation` or CLI frameworks."""
-    imported = _imported_roots("infrastructure")
-    forbidden = (
-        "pytest_astgraph.presentation",
-        "pytest",
-        "typer",
-    )
-
-    assert _violating_imports(imported, forbidden) == []
-
-
-def test_presentation_never_imports_infrastructure() -> None:
-    """`presentation/` uses `di` and `Mediator`, never `infrastructure/`."""
+def test_presentation_dispatches_via_mediator_not_services() -> None:
+    """`presentation/` uses `Mediator` and never imports `services`."""
     imported = _imported_roots("presentation")
-    forbidden = ("pytest_astgraph.infrastructure",)
+    forbidden = (
+        "pytest_astgraph.application.services",
+        "inject",
+    )
 
     assert _violating_imports(imported, forbidden) == []
+    for entry in (
+        "presentation/cli.py",
+        "presentation/plugin.py",
+        "presentation/mcp_server.py",
+    ):
+        assert "pytest_astgraph.application.mediator" in imported[entry]
 
 
-def test_every_application_interface_is_implemented_in_infrastructure_services() -> (
-    None
-):
-    """Every ABC port in `application/interfaces/` has a concrete service."""
-    interfaces = [
-        cls
-        for cls in _load_classes_under("application/interfaces")
-        if inspect.isabstract(cls)
-    ]
-    services = [
-        cls
-        for cls in _load_classes_under("infrastructure/services")
-        if not inspect.isabstract(cls)
-    ]
-
-    assert interfaces
-    for iface in interfaces:
-        implementors = [svc for svc in services if issubclass(svc, iface)]
-        assert implementors, f"{iface.__name__} has no service implementation"
-
-
-def test_every_application_repository_is_implemented_in_infrastructure() -> None:
-    """Every ABC repository has a concrete infrastructure repository."""
-    repo_interfaces = [
-        cls
-        for cls in _load_classes_under("application/repositories")
-        if inspect.isabstract(cls)
-    ]
-    repos = [
-        cls
-        for cls in _load_classes_under("infrastructure/repositories")
-        if not inspect.isabstract(cls)
-    ]
-
-    assert repo_interfaces
-    for iface in repo_interfaces:
-        implementors = [repo for repo in repos if issubclass(repo, iface)]
-        assert implementors, f"{iface.__name__} has no repository implementation"
+def test_only_three_clean_layers_exist_without_fake_layers() -> None:
+    """Package has only `domain`, `application`, `presentation` subpackages."""
+    subpackages = {
+        path.name
+        for path in PACKAGE_ROOT.iterdir()
+        if path.is_dir() and not path.name.startswith("__")
+    }
+    assert subpackages == {"domain", "application", "presentation"}
+    assert not (PACKAGE_ROOT / "di.py").exists()
+    assert not (PACKAGE_ROOT / "infrastructure").exists()
+    assert not (PACKAGE_ROOT / "application" / "repositories").exists()
+    assert not (PACKAGE_ROOT / "application" / "interfaces").exists()
 
 
 def test_every_command_and_query_handler_is_registered_in_mediator() -> None:
     """Every concrete command and query handler is registered in `Mediator`."""
-    register_handlers()
+    ensure_handlers_registered()
     registered = set(Mediator.registered_handlers().values())
 
     command_handlers = [

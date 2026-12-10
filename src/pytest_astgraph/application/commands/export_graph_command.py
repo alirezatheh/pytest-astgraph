@@ -1,21 +1,17 @@
 """Command for serializing and optionally persisting a dependency graph."""
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import inject
-
 from pytest_astgraph.application.commands.base import CommandHandler
 from pytest_astgraph.application.mediator import Mediator
-from pytest_astgraph.application.repositories.graph_artifact_repository import (
-    IGraphArtifactRepository,
-)
-from pytest_astgraph.application.repositories.project_index_repository import (
-    IProjectIndexRepository,
-)
+from pytest_astgraph.application.services.project_scanner import scan_project
 from pytest_astgraph.domain.dependency_graph_domain_service import build_graph
+from pytest_astgraph.domain.graph_serializer import (
+    serialize_graph_dot,
+    serialize_graph_json,
+)
 from pytest_astgraph.domain.module import DEFAULT_EXCLUDE_DIRS
 
 VALID_EXPORT_FORMATS: frozenset[str] = frozenset({"json", "dot"})
@@ -47,15 +43,6 @@ class ExportGraphCommandRequest:
 class ExportGraphCommand(CommandHandler[ExportGraphCommandRequest, str]):
     """Serialize a repository dependency graph and optionally write it."""
 
-    @inject.autoparams()
-    def __init__(
-        self,
-        project_index_repository: IProjectIndexRepository,
-        graph_artifact_repository: IGraphArtifactRepository,
-    ) -> None:
-        self._project_index_repository = project_index_repository
-        self._graph_artifact_repository = graph_artifact_repository
-
     def handle(self, request: ExportGraphCommandRequest) -> str:
         """Build, serialize, and optionally persist the dependency graph.
 
@@ -66,22 +53,18 @@ class ExportGraphCommand(CommandHandler[ExportGraphCommandRequest, str]):
             Serialized JSON or Graphviz DOT graph text.
         """
         root_path = Path(request.repo_root).resolve()
-        index = self._project_index_repository.load_index(
-            root_path,
-            exclude_dirs=request.exclude_dirs,
-        )
+        index = scan_project(root_path, exclude_dirs=request.exclude_dirs)
         graph = build_graph(
             index,
             include_type_checking=request.include_type_checking,
         )
         rendered = (
-            json.dumps(graph.to_dict(), indent=2)
+            serialize_graph_json(graph)
             if request.output_format == "json"
-            else graph.to_dot()
+            else serialize_graph_dot(graph)
         )
         if request.output_path is not None:
-            self._graph_artifact_repository.save_text(
-                Path(request.output_path),
-                rendered,
-            )
+            destination = Path(request.output_path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(rendered, encoding="utf-8")
         return rendered

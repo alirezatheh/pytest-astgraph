@@ -5,13 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import inject
-
-from pytest_astgraph.application.interfaces.git_diff_reader import IGitDiffReader
 from pytest_astgraph.application.mediator import Mediator
 from pytest_astgraph.application.queries.base import QueryHandler
-from pytest_astgraph.application.repositories.project_index_repository import (
-    IProjectIndexRepository,
+from pytest_astgraph.application.services.git_diff import get_changed_files
+from pytest_astgraph.application.services.project_scanner import (
+    resolve_changed_paths,
+    scan_project,
 )
 from pytest_astgraph.domain.dependency_graph_domain_service import (
     DependencyGraph,
@@ -53,16 +52,7 @@ class SelectAffectedTestsQueryRequest:
 class SelectAffectedTestsQuery(
     QueryHandler[SelectAffectedTestsQueryRequest, SelectionResult]
 ):
-    """Orchestrate index loading, git diff lookup, and test selection."""
-
-    @inject.autoparams()
-    def __init__(
-        self,
-        project_index_repository: IProjectIndexRepository,
-        git_diff_reader: IGitDiffReader,
-    ) -> None:
-        self._project_index_repository = project_index_repository
-        self._git_diff_reader = git_diff_reader
+    """Orchestrate project scanning, git diff lookup, and test selection."""
 
     def handle(self, request: SelectAffectedTestsQueryRequest) -> SelectionResult:
         """Select impacted pytest tests for `request`.
@@ -79,10 +69,7 @@ class SelectAffectedTestsQuery(
         root_path = Path(request.repo_root).resolve()
 
         if request.graph is None:
-            index = self._project_index_repository.load_index(
-                root_path,
-                exclude_dirs=request.exclude_dirs,
-            )
+            index = scan_project(root_path, exclude_dirs=request.exclude_dirs)
             graph = build_graph(
                 index,
                 include_type_checking=request.include_type_checking,
@@ -102,10 +89,10 @@ class SelectAffectedTestsQuery(
 
         git_error: str | None = None
         if request.changed_files is not None:
-            changed_paths: Iterable[str] = request.changed_files
+            changed_paths: Iterable[str] = resolve_changed_paths(request.changed_files)
         else:
             try:
-                changed_paths = self._git_diff_reader.get_changed_files(
+                changed_paths = get_changed_files(
                     root_path,
                     diff_ref=request.diff_ref,
                     include_working_tree=request.include_working_tree,

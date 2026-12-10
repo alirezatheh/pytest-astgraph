@@ -1,181 +1,135 @@
-"""Unit tests for AST parser, config loading, and `AstSourceParser`."""
+"""Unit tests for pure domain AST and TOML parsing in `domain.ast_parser`."""
 
-from pathlib import Path
-
-import pytest
-
-from pytest_astgraph import parse_project
-from pytest_astgraph.infrastructure.services.ast_source_parser import (
-    AstSourceParser,
-    _load_pyproject,
+from pytest_astgraph.domain.ast_parser import (
     _nested_dict,
+    get_test_file_patterns,
+    is_test_filename,
+    parse_fail_open_toml,
+    parse_pyproject_toml,
+    parse_python_source,
+    resolve_relative_module,
 )
 
 
-def _write(root: Path, rel: str, content: str) -> Path:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    return path
-
-
-def test_load_pyproject_valid_and_error_edge_cases(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`pyproject.toml` loader parses valid TOML and handles errors safely."""
-    assert _load_pyproject(tmp_path) == {}
-
-    pyproject_file = tmp_path / "pyproject.toml"
-    pyproject_file.write_text(
-        """
+def test_parse_pyproject_toml_and_fail_open_toml() -> None:
+    """Pure TOML parsers decode valid config and safely handle bad TOML."""
+    valid_toml = """
 [tool.astgraph]
 fail_open = true
 extra_sentinel_patterns = ["a/*.sql", "b/*.cfg"]
-""",
-        encoding="utf-8",
-    )
-    parsed = _load_pyproject(tmp_path)
+fail_open_on_dynamic_imports = true
+
+[tool.pytest.ini_options]
+python_files = "check_*.py spec_*.py"
+"""
+    parsed = parse_pyproject_toml(valid_toml)
     assert parsed["tool"]["astgraph"]["fail_open"] is True
     assert parsed["tool"]["astgraph"]["extra_sentinel_patterns"] == [
         "a/*.sql",
         "b/*.cfg",
     ]
+    assert get_test_file_patterns(parsed) == ("check_*.py", "spec_*.py")
+    assert is_test_filename("check_tax.py", ("check_*.py",)) is True
+    assert is_test_filename("tax.py", ("check_*.py",)) is False
 
-    pyproject_file.write_text("[invalid toml ===", encoding="utf-8")
-    assert _load_pyproject(tmp_path) == {}
+    cfg = parse_fail_open_toml(valid_toml)
+    assert cfg.enabled is True
+    assert cfg.fail_open_on_dynamic_imports is True
+    assert "a/*.sql" in cfg.sentinel_patterns
+    assert "b/*.cfg" in cfg.sentinel_patterns
 
-    pyproject_file.write_bytes(b"\xff\xfe\xfd")
-    assert _load_pyproject(tmp_path) == {}
-
-    # Simulate an unreadable pyproject.toml raising OSError on read_bytes.
-    def _raise_os_error(self: Path) -> bytes:
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(Path, "read_bytes", _raise_os_error)
-    assert _load_pyproject(tmp_path) == {}
-
-
-def test_src_layout_monorepo_and_pyproject_source_roots(
-    tmp_path: Path,
-) -> None:
-    """Parser detects src/, nested subprojects, and pyproject source roots."""
-    _write(
-        tmp_path,
-        "pyproject.toml",
-        """
-[tool.pytest.ini_options]
-pythonpath = "custom_py"
-python_files = "check_*.py spec_*.py"
-
-[tool.setuptools.packages.find]
-where = "pkg_where"
-
-[tool.astgraph]
-source_roots = ["extra_root"]
-""",
+    cfg_override = parse_fail_open_toml(
+        valid_toml,
+        enabled=False,
+        fail_open_on_dynamic_imports=False,
     )
-    _write(tmp_path, "custom_py/cmod.py", "C = 1\n")
-    _write(tmp_path, "pkg_where/wmod.py", "W = 1\n")
-    _write(tmp_path, "extra_root/emod.py", "E = 1\n")
-    _write(tmp_path, "src/billing/__init__.py", "from .tax import compute_tax\n")
-    _write(
-        tmp_path,
-        "src/billing/tax.py",
-        "def compute_tax(x: float) -> float:\n    return x * 0.1\n",
-    )
-    _write(
-        tmp_path,
-        "packages/payments/pyproject.toml",
-        '[project]\nname = "payments"\n',
-    )
-    _write(tmp_path, "packages/payments/src/payments/__init__.py", "")
-    _write(
-        tmp_path,
-        "packages/payments/src/payments/card.py",
-        "def charge() -> bool:\n    return True\n",
-    )
-    _write(
-        tmp_path,
-        "a/b/c/d/deep_sub/pyproject.toml",
-        '[project]\nname = "too_deep"\n',
-    )
-    _write(tmp_path, "foo.egg-info/ignored.py", "X = 1\n")
-    _write(
-        tmp_path,
-        "tests/check_tax.py",
-        "from billing.tax import compute_tax\ndef test_ok(): assert compute_tax(10)\n",
-    )
+    assert cfg_override.enabled is False
+    assert cfg_override.fail_open_on_dynamic_imports is False
 
-    index = parse_project(tmp_path)
-    assert AstSourceParser().get_test_file_patterns({"tool": "bad"}) == (
-        "test_*.py",
-        "*_test.py",
-    )
+    assert parse_pyproject_toml("[invalid toml ===") == {}
     assert _nested_dict({"tool": "bad"}, "tool", "pytest") == {}
+    assert get_test_file_patterns({"tool": "bad"}) == ("test_*.py", "*_test.py")
+    assert get_test_file_patterns(
+        {"tool": {"pytest": {"ini_options": {"python_files": "   "}}}}
+    ) == ("test_*.py", "*_test.py")
+    assert get_test_file_patterns(
+        {"tool": {"pytest": {"ini_options": {"python_files": ["unit_*.py"]}}}}
+    ) == ("unit_*.py",)
+    assert get_test_file_patterns(
+        {"tool": {"pytest": {"ini_options": {"python_files": []}}}}
+    ) == ("test_*.py", "*_test.py")
 
-    assert index.module_to_file["cmod"] == "custom_py/cmod.py"
-    assert index.module_to_file["wmod"] == "pkg_where/wmod.py"
-    assert index.module_to_file["emod"] == "extra_root/emod.py"
-    assert index.module_to_file["billing"] == "src/billing/__init__.py"
-    assert index.module_to_file["billing.tax"] == "src/billing/tax.py"
+
+def test_resolve_relative_module_absolute_relative_and_overflow() -> None:
+    """Relative module resolution handles absolute, init, leaf, and root."""
     assert (
-        index.module_to_file["payments.card"]
-        == "packages/payments/src/payments/card.py"
+        resolve_relative_module(
+            "pkg.sub.mod",
+            is_package_init=False,
+            target_module="other.mod",
+            level=0,
+        )
+        == "other.mod"
     )
-    assert "foo.egg-info/ignored.py" not in index.modules
-    assert index.test_files == ("tests/check_tax.py",)
-    assert index.parse_time_ms >= 0.0
-    assert index.modules["src/billing/tax.py"].primary_module == "billing.tax"
-
-
-def test_pyproject_list_pythonpath_where_and_python_files(
-    tmp_path: Path,
-) -> None:
-    """List forms of pythonpath, where, and python_files are parsed."""
-    _write(
-        tmp_path,
-        "pyproject.toml",
-        """
-[tool.pytest.ini_options]
-pythonpath = ["lib_a"]
-python_files = ["unit_*.py"]
-
-[tool.setuptools.packages.find]
-where = ["lib_b"]
-""",
+    assert (
+        resolve_relative_module(
+            None,
+            is_package_init=False,
+            target_module="sibling",
+            level=1,
+        )
+        is None
     )
-    _write(tmp_path, "lib_a/alpha.py", "A = 1\n")
-    _write(tmp_path, "lib_b/beta.py", "B = 2\n")
-    _write(tmp_path, "tests/unit_basic.py", "def test_one(): assert True\n")
-    _write(tmp_path, "bad-dir/not_ident.py", "Z = 0\n")
+    assert (
+        resolve_relative_module(
+            "pkg.sub",
+            is_package_init=True,
+            target_module="child",
+            level=1,
+        )
+        == "pkg.sub.child"
+    )
+    assert (
+        resolve_relative_module(
+            "pkg.sub.leaf",
+            is_package_init=False,
+            target_module="helper",
+            level=2,
+        )
+        == "pkg.helper"
+    )
+    assert (
+        resolve_relative_module(
+            "pkg.sub.leaf",
+            is_package_init=False,
+            target_module=None,
+            level=1,
+        )
+        == "pkg.sub"
+    )
+    assert (
+        resolve_relative_module(
+            "pkg.leaf",
+            is_package_init=False,
+            target_module=None,
+            level=2,
+        )
+        is None
+    )
+    assert (
+        resolve_relative_module(
+            "pkg.leaf",
+            is_package_init=False,
+            target_module="too_far",
+            level=5,
+        )
+        is None
+    )
 
-    index = parse_project(tmp_path)
 
-    assert index.module_to_file["alpha"] == "lib_a/alpha.py"
-    assert index.module_to_file["beta"] == "lib_b/beta.py"
-    assert index.test_files == ("tests/unit_basic.py",)
-    assert index.modules["bad-dir/not_ident.py"].primary_module is None
-
-
-def test_init_overrides_same_named_flat_module(tmp_path: Path) -> None:
-    """Package `__init__.py` takes precedence over flat non-init mapping."""
-    _write(tmp_path, "dup.py", "X = 1\n")
-    _write(tmp_path, "src/dup/__init__.py", "Y = 2\n")
-
-    index = parse_project(tmp_path)
-
-    assert index.module_to_file["dup"] == "src/dup/__init__.py"
-
-
-def test_type_checking_and_control_flow_top_level_imports(
-    tmp_path: Path,
-) -> None:
+def test_type_checking_and_control_flow_top_level_imports() -> None:
     """Imports under TYPE_CHECKING, if/else, try, with, and for are tracked."""
-    _write(
-        tmp_path,
-        "pkg/mod.py",
-        """
+    source = """
 from typing import TYPE_CHECKING
 import typing
 
@@ -216,11 +170,8 @@ def helper():
         import pkg.fn_else
     from pkg.local_mod import local_fn
     return local_fn()
-""",
-    )
-
-    index = parse_project(tmp_path)
-    mod = index.modules["pkg/mod.py"]
+"""
+    mod = parse_python_source(source, rel_path="pkg/mod.py", module_names=("pkg.mod",))
 
     tc_modules = {imp.module for imp in mod.imports if imp.in_type_checking}
     runtime_modules = {imp.module for imp in mod.imports if not imp.in_type_checking}
@@ -243,12 +194,9 @@ def helper():
         assert expected in runtime_modules
 
 
-def test_pytest_fixtures_marks_plugins_all_and_classes(tmp_path: Path) -> None:
+def test_pytest_fixtures_marks_plugins_all_and_classes() -> None:
     """Parser extracts fixtures, parametrize variants, marks, and plugins."""
-    _write(
-        tmp_path,
-        "tests/conftest.py",
-        """
+    conftest_src = """
 import pytest as pt
 from pytest import fixture as fx, mark as mk
 
@@ -277,12 +225,8 @@ def _make_client(env_setup, request):
 @fx
 def dyn_fixture(request, name):
     return request.getfixturevalue(name)
-""",
-    )
-    _write(
-        tmp_path,
-        "tests/test_sample.py",
-        """
+"""
+    test_src = """
 import pytest
 from pytest import mark as m
 
@@ -349,12 +293,8 @@ class HelperBox:
 
 def testing_helper():
     return 42
-""",
-    )
-
-    index = parse_project(tmp_path)
-    cf = index.modules["tests/conftest.py"]
-
+"""
+    cf = parse_python_source(conftest_src, rel_path="tests/conftest.py")
     assert cf.is_conftest
     assert cf.pytest_plugins == (
         "tests.helpers.ann_plugin",
@@ -378,7 +318,7 @@ def testing_helper():
     assert "db_conn" in fx_by_name["custom_client"].params
     assert fx_by_name["dyn_fixture"].has_dynamic_getfixturevalue is True
 
-    tf = index.modules["tests/test_sample.py"]
+    tf = parse_python_source(test_src, rel_path="tests/test_sample.py")
     assert tf.is_test_file
     items = {item.nodeid: item for item in tf.test_items}
     assert set(items) == {
@@ -416,14 +356,9 @@ def testing_helper():
     assert "HelperBox" in tf.helper_deps
 
 
-def test_dynamic_imports_patches_syntax_and_decode_errors(
-    tmp_path: Path,
-) -> None:
-    """Parser records dynamic imports, patches, syntax, and UTF-8 errors."""
-    _write(
-        tmp_path,
-        "pkg/loader.py",
-        """
+def test_dynamic_imports_patches_syntax_and_edge_branches() -> None:
+    """Parser records dynamic imports, patches, syntax errors, and edges."""
+    loader_src = """
 import importlib as il
 from importlib import import_module as im
 import importlib.util
@@ -450,15 +385,8 @@ def patch_all(monkeypatch):
     with mock.patch("single_name_ignored"):
         pass
     monkeypatch.setattr("pkg.target.attr_val", 1)
-""",
-    )
-    _write(tmp_path, "pkg/broken.py", "def bad(:\n    pass\n")
-    bad_utf8 = tmp_path / "pkg" / "bad_bytes.py"
-    bad_utf8.write_bytes(b"\xff\xfe\x00invalid")
-
-    index = parse_project(tmp_path)
-    loader = index.modules["pkg/loader.py"]
-
+"""
+    loader = parse_python_source(loader_src, rel_path="pkg/loader.py")
     kinds = [d.kind for d in loader.dynamic_imports]
     literals = {d.literal_target for d in loader.dynamic_imports}
     assert "importlib.import_module" in kinds
@@ -472,43 +400,16 @@ def patch_all(monkeypatch):
         "pkg.dunder_literal",
         None,
     }.issubset(literals)
-
     assert [p.target for p in loader.patch_targets] == [
         "pkg.target.kw_val",
         "pkg.target.pos_val",
         "pkg.target.attr_val",
     ]
-    assert "SyntaxError" in (index.modules["pkg/broken.py"].parse_error or "")
-    assert index.modules["pkg/bad_bytes.py"].parse_error is not None
 
+    broken = parse_python_source("def bad(:\n    pass\n", rel_path="pkg/broken.py")
+    assert "SyntaxError" in (broken.parse_error or "")
 
-def test_parser_additional_syntax_and_root_branches(tmp_path: Path) -> None:
-    """Flat subprojects, empty test patterns, and AST edge branches parse."""
-    _write(
-        tmp_path,
-        "pyproject.toml",
-        '[tool.pytest.ini_options]\npython_files = "   "\n',
-    )
-    _write(
-        tmp_path,
-        "packages/flat_sub/pyproject.toml",
-        '[project]\nname = "flat_sub"\n',
-    )
-    _write(tmp_path, "packages/flat_sub/mod.py", "X = 1\n")
-    _write(tmp_path, "src/__init__.py", "ROOT_INIT = 1\n")
-    _write(tmp_path, "src/pkg/__init__.py", "P = 1\n")
-    _write(tmp_path, "pkg.py", "FLAT_AFTER_INIT = 1\n")
-    _write(tmp_path, "src/alpha.py", "A1 = 1\n")
-    _write(
-        tmp_path,
-        "packages/dup_sub/pyproject.toml",
-        '[project]\nname = "dup_sub"\n',
-    )
-    _write(tmp_path, "packages/dup_sub/src/alpha.py", "A2 = 2\n")
-    _write(
-        tmp_path,
-        "tests/test_edge_ast.py",
-        """
+    edge_src = """
 import importlib
 import pytest
 from pytest import raises
@@ -553,21 +454,7 @@ class TestWithNestedHelper:
 
     def test_ok(self, param_fx):
         assert param_fx == 1
-""",
-    )
-
-    index = parse_project(tmp_path)
-
-    assert index.module_to_file["mod"] == "packages/flat_sub/mod.py"
-    assert index.module_to_file["pkg"] == "src/pkg/__init__.py"
-    assert "tests/test_edge_ast.py" in index.test_files
-    assert "HelperWithAttr" in index.modules["tests/test_edge_ast.py"].helper_attrs
-
-    # Empty list python_files also falls back to DEFAULT_TEST_PATTERNS.
-    _write(
-        tmp_path,
-        "pyproject.toml",
-        "[tool.pytest.ini_options]\npython_files = []\n",
-    )
-    index_empty_list = parse_project(tmp_path)
-    assert "tests/test_edge_ast.py" in index_empty_list.test_files
+"""
+    edge_mod = parse_python_source(edge_src, rel_path="tests/test_edge_ast.py")
+    assert edge_mod.is_test_file
+    assert "HelperWithAttr" in edge_mod.helper_attrs

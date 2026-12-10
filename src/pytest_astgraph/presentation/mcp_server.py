@@ -5,14 +5,16 @@ import sys
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import (
+    Mediator,
+    ensure_handlers_registered,
+)
 from pytest_astgraph.application.queries.explain_test_impact_query import (
     ExplainTestImpactQueryRequest,
 )
 from pytest_astgraph.application.queries.select_affected_tests_query import (
     SelectAffectedTestsQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
 from pytest_astgraph.domain.selection import ImpactExplanation, SelectionResult
 
@@ -195,7 +197,7 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
         "file" if granularity_raw == "file" else "item"
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
     try:
         result = cast(
             SelectionResult,
@@ -243,7 +245,7 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
         "file" if granularity_raw == "file" else "item"
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
     if target is not None:
         try:
             explanation = cast(

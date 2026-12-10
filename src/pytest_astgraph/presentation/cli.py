@@ -11,7 +11,10 @@ import typer
 from pytest_astgraph.application.commands.export_graph_command import (
     ExportGraphCommandRequest,
 )
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import (
+    Mediator,
+    ensure_handlers_registered,
+)
 from pytest_astgraph.application.queries.build_dependency_graph_query import (
     BuildDependencyGraphQueryRequest,
 )
@@ -21,7 +24,6 @@ from pytest_astgraph.application.queries.explain_test_impact_query import (
 from pytest_astgraph.application.queries.select_affected_tests_query import (
     SelectAffectedTestsQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 from pytest_astgraph.domain.dependency_graph_domain_service import DependencyGraph
 from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
 from pytest_astgraph.domain.selection import ImpactExplanation, SelectionResult
@@ -157,7 +159,7 @@ def select_command(
     granularity_lit: Literal["item", "file"] = (
         "file" if granularity == Granularity.FILE else "item"
     )
-    ensure_configured()
+    ensure_handlers_registered()
     try:
         result = cast(
             SelectionResult,
@@ -281,7 +283,7 @@ def explain_command(
         as_json: Emit machine-readable JSON output.
     """
     changed_list = _flatten_changed(changed)
-    ensure_configured()
+    ensure_handlers_registered()
 
     try:
         explanation = cast(
@@ -359,7 +361,7 @@ def graph_command(
         output: Optional file path to save serialized `json` or `dot` output.
         include_type_checking: Include `if TYPE_CHECKING:` imports.
     """
-    ensure_configured()
+    ensure_handlers_registered()
     fmt = GraphFormat.JSON if as_json else output_format
     if fmt in (GraphFormat.JSON, GraphFormat.DOT):
         export_fmt: Literal["json", "dot"] = (
@@ -421,7 +423,7 @@ def stats_command(
         include_type_checking: Include `if TYPE_CHECKING:` imports.
         as_json: Emit machine-readable JSON output.
     """
-    ensure_configured()
+    ensure_handlers_registered()
     graph = cast(
         DependencyGraph,
         Mediator.send(

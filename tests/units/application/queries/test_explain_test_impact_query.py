@@ -4,14 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 from pytest_astgraph.application.queries.build_dependency_graph_query import (
     BuildDependencyGraphQueryRequest,
 )
 from pytest_astgraph.application.queries.explain_test_impact_query import (
     ExplainTestImpactQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
 
 
@@ -42,7 +41,7 @@ def test_explain_test_impact_query_modes_and_errors(tmp_path: Path) -> None:
         "from demo.math_ops import add\ndef test_add(): assert add(1, 2) == 3\n",
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
     graph = Mediator.send(BuildDependencyGraphQueryRequest(repo_root=tmp_path))
 
     impacted = Mediator.send(

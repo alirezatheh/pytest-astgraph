@@ -5,9 +5,10 @@ import time
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, Literal
 
+from pytest_astgraph.domain.ast_parser import resolve_relative_module
 from pytest_astgraph.domain.enums import EdgeKind, NodeKind
 from pytest_astgraph.domain.exceptions import TargetNotFoundError
 from pytest_astgraph.domain.module import (
@@ -1128,25 +1129,17 @@ class _GraphBuilder:
         self, mod: ModuleInfo, imp: ImportRef
     ) -> tuple[str | None, str | None]:
         """Resolve base module of `imp` to `(dotted_name, rel_path)`."""
+        dotted = resolve_relative_module(
+            mod.primary_module,
+            is_package_init=mod.is_package_init,
+            target_module=imp.module,
+            level=imp.level,
+        )
         if imp.level == 0:
-            return imp.module, self.index.module_to_file.get(imp.module or "")
+            return dotted, self.index.module_to_file.get(dotted or "")
 
-        dotted: str | None = None
-        if mod.primary_module:
-            pkg_parts = (
-                mod.primary_module.split(".")
-                if mod.is_package_init
-                else mod.primary_module.split(".")[:-1]
-            )
-            up = imp.level - 1
-            if up <= len(pkg_parts):
-                anchor = pkg_parts[: len(pkg_parts) - up]
-                if imp.module:
-                    dotted = ".".join([*anchor, imp.module])
-                elif anchor:
-                    dotted = ".".join(anchor)
-                if dotted and dotted in self.index.module_to_file:
-                    return dotted, self.index.module_to_file[dotted]
+        if dotted and dotted in self.index.module_to_file:
+            return dotted, self.index.module_to_file[dotted]
 
         cur_dir = PurePosixPath(mod.rel_path).parent
         for _ in range(imp.level - 1):
@@ -1422,16 +1415,17 @@ def normalize_changed_paths(repo_root: Path, paths: Iterable[str]) -> list[str]:
     Returns:
         Sorted list of unique repo-relative POSIX paths.
     """
+    root_pure = PurePath(repo_root)
     out: list[str] = []
     seen: set[str] = set()
     for raw in paths:
         stripped = raw.strip()
         if not stripped:
             continue
-        candidate = Path(stripped)
+        candidate = PurePath(stripped)
         if candidate.is_absolute():
             try:
-                norm = candidate.resolve().relative_to(repo_root).as_posix()
+                norm = candidate.relative_to(root_pure).as_posix()
             except ValueError:
                 continue
         else:
@@ -1443,7 +1437,7 @@ def normalize_changed_paths(repo_root: Path, paths: Iterable[str]) -> list[str]:
 
 
 def _matches_sentinel(rel_path: str, patterns: tuple[str, ...]) -> str | None:
-    basename = Path(rel_path).name
+    basename = PurePosixPath(rel_path).name
     for pat in patterns:
         if fnmatch.fnmatch(rel_path, pat) or fnmatch.fnmatch(basename, pat):
             return pat

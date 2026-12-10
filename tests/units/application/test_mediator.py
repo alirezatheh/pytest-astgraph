@@ -11,6 +11,8 @@ from pytest_astgraph.application.mediator import (
     InvalidHandlerError,
     InvalidRequestError,
     Mediator,
+    ensure_handlers_registered,
+    register_handlers,
 )
 
 
@@ -93,3 +95,17 @@ def test_mediator_validation_and_error_cases(
 
     with pytest.raises(HandlerNotFoundError):
         asyncio.run(Mediator.send_async(_UnregisteredRequest("x")))
+
+
+def test_register_and_ensure_handlers_registered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ensure_handlers_registered` registers all CQRS handlers once."""
+    monkeypatch.setattr(mediator_module, "_handlers_registered", False)
+    ensure_handlers_registered()
+    assert mediator_module._handlers_registered is True
+
+    # Calling a second time is a fast no-op.
+    ensure_handlers_registered()
+    register_handlers()
+    assert len(Mediator.registered_handlers()) >= 4

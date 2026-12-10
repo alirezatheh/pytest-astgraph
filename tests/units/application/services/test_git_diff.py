@@ -1,16 +1,15 @@
-"""Unit tests for `GitDiffReader`, name-status parsing, and git errors."""
+"""Unit tests for stdlib git diff service, name-status parsing, and errors."""
 
 from pathlib import Path
 
 import pytest
 
-import pytest_astgraph.infrastructure.services.git_diff_reader as git_diff_module
-from pytest_astgraph.domain.exceptions import GitDiffError
-from pytest_astgraph.infrastructure.services.git_diff_reader import (
-    GitDiffReader,
+import pytest_astgraph.application.services.git_diff as git_diff_module
+from pytest_astgraph.application.services.git_diff import (
     _parse_name_status,
     get_changed_files,
 )
+from pytest_astgraph.domain.exceptions import GitDiffError
 
 
 def test_parse_name_status_handles_renames_copies_and_prefixes() -> None:
@@ -47,7 +46,6 @@ def test_missing_git_binary_raises_git_diff_error(
 
 
 def test_non_git_directory_raises_git_diff_error(tmp_path: Path) -> None:
-    """Running `GitDiffReader` outside a git repo raises `GitDiffError`."""
-    reader = GitDiffReader()
+    """Running `get_changed_files` outside a git repo raises `GitDiffError`."""
     with pytest.raises(GitDiffError, match="not a git repository"):
-        reader.get_changed_files(tmp_path, diff_ref="HEAD~1")
+        get_changed_files(tmp_path, diff_ref="HEAD~1")

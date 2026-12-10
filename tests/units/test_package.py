@@ -1,20 +1,22 @@
 """Unit tests for the top-level `pytest_astgraph` facade and `__main__`."""
 
+import json
 import runpy
 from pathlib import Path
 
 import pytest
 
 import pytest_astgraph
-from pytest_astgraph.application.mediator import Mediator
-from pytest_astgraph.di import DIContainer
-from pytest_astgraph.infrastructure.repositories.filesystem_project_index_repository import (  # noqa: E501
-    FilesystemProjectIndexRepository,
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
+from pytest_astgraph.application.services.git_diff import get_changed_files
+from pytest_astgraph.application.services.project_scanner import scan_project
+from pytest_astgraph.domain.ast_parser import (
+    parse_fail_open_toml,
+    parse_python_source,
 )
-from pytest_astgraph.infrastructure.services.ast_source_parser import AstSourceParser
-from pytest_astgraph.infrastructure.services.git_diff_reader import (
-    GitDiffReader,
-    get_changed_files,
+from pytest_astgraph.domain.graph_serializer import (
+    serialize_graph_dot,
+    serialize_graph_json,
 )
 
 
@@ -26,29 +28,40 @@ def _write(root: Path, rel: str, content: str) -> Path:
 
 
 def test_package_lazy_exports_and_missing_attribute() -> None:
-    """Lazy top-level exports resolve symbols and reject unknown names."""
-    assert pytest_astgraph.AstSourceParser is AstSourceParser
-    assert pytest_astgraph.GitDiffReader is GitDiffReader
+    """Lazy top-level exports resolve public symbols and reject old ones."""
     assert pytest_astgraph.get_changed_files is get_changed_files
+    assert pytest_astgraph.scan_project is scan_project
     assert pytest_astgraph.Mediator is Mediator
-    assert pytest_astgraph.DIContainer is DIContainer
+    assert pytest_astgraph.ensure_handlers_registered is ensure_handlers_registered
+    assert pytest_astgraph.parse_python_source is parse_python_source
+    assert pytest_astgraph.parse_fail_open_toml is parse_fail_open_toml
+    assert pytest_astgraph.serialize_graph_json is serialize_graph_json
+    assert pytest_astgraph.serialize_graph_dot is serialize_graph_dot
     assert pytest_astgraph.SelectionResult.__name__ == "SelectionResult"
-    assert pytest_astgraph.ISourceParser.__name__ == "ISourceParser"
-    assert pytest_astgraph.IProjectIndexRepository.__name__ == "IProjectIndexRepository"
+    assert pytest_astgraph.ModuleInfo.__name__ == "ModuleInfo"
+    assert pytest_astgraph.TestItemDef.__name__ == "TestItemDef"
     assert callable(pytest_astgraph.parse_project)
     assert callable(pytest_astgraph.build_graph)
     assert callable(pytest_astgraph.build_dependency_graph)
     assert callable(pytest_astgraph.select_affected_tests)
     assert callable(pytest_astgraph.explain_test_impact)
+    assert callable(pytest_astgraph.export_graph)
 
-    with pytest.raises(AttributeError, match="has no attribute"):
-        getattr(pytest_astgraph, "nonexistent_symbol_xyz")
+    for removed in (
+        "nonexistent_symbol_xyz",
+        "DIContainer",
+        "AstSourceParser",
+        "ISourceParser",
+        "IProjectIndexRepository",
+    ):
+        with pytest.raises(AttributeError, match="has no attribute"):
+            getattr(pytest_astgraph, removed)
 
 
-def test_package_facade_wires_default_and_override_adapters(
+def test_package_facade_dispatches_queries_and_commands(
     tmp_path: Path,
 ) -> None:
-    """Facade functions build graphs, select tests, and honor overrides."""
+    """Facade functions scan, build graphs, select, explain, and export."""
     _write(tmp_path, "src/demo/__init__.py", "")
     _write(tmp_path, "src/demo/core.py", "VAL = 1\n")
     _write(
@@ -57,32 +70,15 @@ def test_package_facade_wires_default_and_override_adapters(
         "from demo.core import VAL\ndef test_val(): assert VAL == 1\n",
     )
 
-    custom_parser = AstSourceParser()
-    custom_repo = FilesystemProjectIndexRepository(source_parser=custom_parser)
-    custom_diff = GitDiffReader()
-
     index_default = pytest_astgraph.parse_project(tmp_path)
     assert "src/demo/core.py" in index_default.modules
-    index_custom = pytest_astgraph.parse_project(
-        tmp_path,
-        index_repository=custom_repo,
-    )
-    assert index_custom.test_files == ("tests/test_core.py",)
 
     graph = pytest_astgraph.build_dependency_graph(tmp_path)
     assert graph.all_test_items == ("tests/test_core.py::test_val",)
 
-    graph_from_parser = pytest_astgraph.build_dependency_graph(
-        tmp_path,
-        source_parser=custom_parser,
-    )
-    assert graph_from_parser.all_test_items == ("tests/test_core.py::test_val",)
-
     selection = pytest_astgraph.select_affected_tests(
         tmp_path,
         changed_files=["src/demo/core.py"],
-        index_repository=custom_repo,
-        diff_reader=custom_diff,
     )
     assert selection.selected_items == ["tests/test_core.py::test_val"]
 
@@ -93,6 +89,10 @@ def test_package_facade_wires_default_and_override_adapters(
     )
     assert explanation.impacted is True
     assert "src/demo/core.py" in explanation.summary
+
+    exported = pytest_astgraph.export_graph(tmp_path, output_format="json")
+    payload = json.loads(exported)
+    assert "tests/test_core.py::test_val" in {n["id"] for n in payload["nodes"]}
 
 
 def test_python_module_main_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:

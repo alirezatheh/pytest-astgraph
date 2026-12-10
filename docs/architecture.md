@@ -1,6 +1,6 @@
 # Architecture
 
-`pytest-astgraph` follows Clean Architecture combined with CQRS, an in-process `Mediator`, and a `di.py` Composition Root powered by `inject`. Static dependency-graph algorithms and fail-open selection policies live in a pure `domain/` core completely independent of filesystem walking, `git` subprocess calls, CLI argument parsing, pytest hooks, and MCP JSON-RPC transport.
+`pytest-astgraph` follows a three-layer Clean Architecture (`domain/`, `application/`, `presentation/`) combined with CQRS and an in-process `Mediator`. Static AST parsing, dependency-graph algorithms, fail-open selection policies, and JSON/DOT serialization live in a pure `domain/` core with zero filesystem or subprocess I/O, cleanly separated from `application/` orchestration and `presentation/` entry points (Typer CLI, pytest hooks, and MCP JSON-RPC stdio).
 
 ---
 
@@ -8,113 +8,102 @@
 Source code dependencies point strictly inward toward the domain:
 
 ```text
-+-------------------------------------------------------------------------+
-|  Composition Root (di.py) & Public Facade (__init__.py)                 |
-|  Presentation (cli.py, plugin.py, mcp_server.py)                        |
-|  Infrastructure (services/, repositories/)                              |
-|  +-------------------------------------------------------------------+  |
-|  |  Application (mediator.py, commands/, queries/,                   |  |
-|  |               interfaces/, repositories/)                         |  |
-|  |  +-------------------------------------------------------------+  |  |
-|  |  |  Domain (enums.py, exceptions.py, module.py,                |  |  |
-|  |  |          selection.py, dependency_graph_domain_service.py)  |  |  |
-|  |  +-------------------------------------------------------------+  |  |
-|  +-------------------------------------------------------------------+  |
-+-------------------------------------------------------------------------+
++-------------------------------------------------------------------+
+|  Public Facade (__init__.py)                                      |
+|  Presentation (cli.py, plugin.py, mcp_server.py)                  |
+|  +-------------------------------------------------------------+  |
+|  |  Application (mediator.py, commands/, queries/, services/)  |  |
+|  |  +-------------------------------------------------------+  |  |
+|  |  |  Domain (enums.py, exceptions.py, module.py,          |  |  |
+|  |  |          selection.py, ast_parser.py,                 |  |  |
+|  |  |          graph_serializer.py,                         |  |  |
+|  |  |          dependency_graph_domain_service.py)          |  |  |
+|  |  +-------------------------------------------------------+  |  |
+|  +-------------------------------------------------------------+  |
++-------------------------------------------------------------------+
 ```
 
-- **Domain** imports only Python standard library modules (`collections`, `dataclasses`, `enum`, `fnmatch`, `pathlib`, `time`, `typing`). It never imports `application`, `infrastructure`, `presentation`, `di`, `inject`, `os`, `subprocess`, `pytest`, or `typer`.
-- **Application** imports only `domain`, Python standard library utilities, and `inject` (for `@inject.autoparams()` constructor injection on CQRS handlers). It never imports `infrastructure`, `presentation`, `di`, `subprocess`, `pytest`, or `typer`.
-- **Infrastructure** implements the abstract ports declared in `application/interfaces/` and `application/repositories/`, translating filesystem ASTs, artifact writes, and `git` CLI output into `domain` types. It never imports `presentation`, `pytest`, or `typer`.
-- **Composition Root (`di.py`)** is the single place that wires concrete `infrastructure` services and repositories onto `application` interfaces and registers all CQRS commands and queries in `Mediator`.
-- **Presentation** adapts external entry points (Typer CLI, pytest `pytest11` hooks, and MCP stdio JSON-RPC) by calling `ensure_configured()` and dispatching request objects through `Mediator.send(...)`. It never imports `infrastructure`.
-- **Top-level package facade (`__init__.py`)** preserves a flat, backwards-compatible public Python API, lazily re-exporting public types and delegating helper functions (`parse_project`, `build_dependency_graph`, `select_affected_tests`, `explain_test_impact`) through `di.py` and `Mediator`.
+- **Domain** imports only pure Python standard library modules (`ast`, `collections`, `dataclasses`, `enum`, `fnmatch`, `json`, `pathlib`, `time`, `tomllib`, `typing`) and executes zero filesystem or subprocess I/O. It never imports `application`, `presentation`, `io`, `os`, `shutil`, `subprocess`, `pytest`, or `typer`.
+- **Application** imports only `domain` and Python standard library modules (`os`, `pathlib`, `subprocess`, `tomllib`, etc.). It owns CQRS commands, queries, the in-process `Mediator` (including `register_handlers()` / `ensure_handlers_registered()`), and stdlib application services (`project_scanner.py`, `git_diff.py`). It never imports `presentation`, `pytest`, or `typer`.
+- **Presentation** adapts external entry points (Typer CLI, pytest `pytest11` hooks, and MCP stdio JSON-RPC) by calling `ensure_handlers_registered()` and dispatching CQRS request objects through `Mediator.send(...)`. It never imports `application/services/`.
+- **Top-level package facade (`__init__.py`)** preserves a flat public Python API, lazily re-exporting public domain/application types and delegating helper functions (`parse_project`, `build_dependency_graph`, `select_affected_tests`, `explain_test_impact`, `export_graph`) through `Mediator` and `application/services/`.
 
-All boundary, implementation, and handler-registration invariants are enforced automatically by AST and reflection tests in `tests/units/domain/test_architecture_boundaries.py`.
+All boundary, zero-I/O, layer-existence, and handler-registration invariants are enforced automatically by AST and reflection tests in `tests/units/domain/test_architecture_boundaries.py`.
+
+---
+
+## Why There Is No `infrastructure/` or `repositories/` Layer
+Clean Architecture reserves `repositories/` for persistence against a real database (such as PostgreSQL, MongoDB, or SQLite) and reserves `infrastructure/services/` for adapters wrapping third-party runtime libraries or remote systems (such as HTTP clients, vector databases, cloud SDKs, or ML trackers).
+
+`pytest-astgraph` is deliberately zero-database and zero-external-runtime-dependency beyond its presentation frameworks (`pytest` and `typer`):
+
+- **No database**: Every graph is computed on the fly in memory from source files — there are no database tables, ORM models, migrations, or query adapters, so adding a `repositories/` layer would wrap simple `pathlib` directory traversal and text writes in empty indirection.
+- **Only Python standard library for parsing, scanning, serialization, and git diff**: `ast`, `tomllib`, `json`, `pathlib`, `os`, and `subprocess` are built-in Python capabilities rather than third-party dependencies. Pure parsing and serialization live in `domain/` (`ast_parser.py`, `graph_serializer.py`), while thin stdlib I/O helpers (`project_scanner.py`, `git_diff.py`) live in `application/services/`.
+- **No DI container boilerplate**: With zero external service ports to swap at runtime, handlers call `application/services/` directly and register themselves with `Mediator`, eliminating an empty `di.py` composition root and the `inject` dependency.
+
+If a future feature introduces a genuine database backend or a third-party external client, an `infrastructure/` layer (and `application/interfaces/` or `application/repositories/` ports for it) can be added cleanly without changing `domain/`.
 
 ---
 
 ## Layers and Responsibilities
 
 ### Domain (`src/pytest_astgraph/domain/`)
-Pure entities, value objects, enums, domain exceptions, and the dependency-graph domain service with zero side effects or framework imports.
+Pure entities, value objects, enums, domain exceptions, pure AST/TOML parsers, pure serializers, and the dependency-graph domain service with zero filesystem I/O or framework imports.
 
 - `domain/enums.py` defines `NodeKind` and `EdgeKind`.
 - `domain/exceptions.py` defines domain errors `GitDiffError` and `TargetNotFoundError`.
 - `domain/module.py` defines immutable AST and project indexing value objects and constants (`DEFAULT_EXCLUDE_DIRS`, `DEFAULT_TEST_PATTERNS`, `BUILTIN_PYTEST_FIXTURES`, `ROOT_CONFTEST_PATHS`, `Edge`, `ImportRef`, `DynamicImportRef` / `DynamicImport`, `PatchRef`, `FixtureDef`, `TestItemDef`, `ModuleInfo`, `ProjectIndex`).
 - `domain/selection.py` defines fail-open policy configuration and selection result value objects (`DEFAULT_SENTINEL_PATTERNS`, `FailOpenConfig`, `ImpactExplanation`, `SelectionResult`).
-- `domain/dependency_graph_domain_service.py` provides the `DependencyGraph` aggregate, `build_graph`, multi-source BFS reachability, path reconstruction, DOT/JSON serialization, and pure fail-open/selection/explanation domain operations (`normalize_changed_paths`, `check_fail_open`, `find_deleted_module_dependents`, `select_from_graph`, `explain_from_graph`).
+- `domain/ast_parser.py` implements pure stdlib AST and TOML parsing (`parse_python_source`, `parse_pyproject_toml`, `parse_fail_open_toml`, `get_test_file_patterns`, `is_test_filename`, `resolve_relative_module`) operating strictly on in-memory strings.
+- `domain/graph_serializer.py` provides pure graph serialization (`serialize_graph_json`, `serialize_graph_dot`) returning formatted strings without writing files.
+- `domain/dependency_graph_domain_service.py` provides the `DependencyGraph` aggregate, `build_graph`, multi-source BFS reachability, path reconstruction, and pure fail-open/selection/explanation domain operations (`normalize_changed_paths`, `check_fail_open`, `find_deleted_module_dependents`, `select_from_graph`, `explain_from_graph`).
 
 ### Application (`src/pytest_astgraph/application/`)
-CQRS commands, queries, in-process `Mediator`, and abstract service/repository ports (one port per file, each defined as an `ABC` with `@abstractmethod`, `raise NotImplementedError`, and full Google-style docstrings).
+CQRS commands, queries, in-process `Mediator`, and stdlib application services orchestrating filesystem scanning, git diff discovery, and artifact writing.
 
-- `application/mediator.py` implements `Mediator` (`@Mediator.register`, `Mediator.send`, `Mediator.send_async`, `Mediator.registered_handlers`) and its exception hierarchy (`InvalidHandlerError`, `HandlerNotFoundError`, `InvalidRequestError`).
+- `application/mediator.py` implements `Mediator` (`@Mediator.register`, `Mediator.send`, `Mediator.send_async`, `Mediator.registered_handlers`), handler bootstrap (`register_handlers`, `ensure_handlers_registered`), and its exception hierarchy (`InvalidHandlerError`, `HandlerNotFoundError`, `InvalidRequestError`).
 - `application/commands/base.py` declares `CommandHandler[IRequest, IResponse]` and `AsyncCommandHandler[IRequest, IResponse]`.
-- `application/commands/export_graph_command.py` defines validated `ExportGraphCommandRequest` and `@Mediator.register` `ExportGraphCommand` injecting `IProjectIndexRepository` and `IGraphArtifactRepository` via `@inject.autoparams()`.
+- `application/commands/export_graph_command.py` defines validated `ExportGraphCommandRequest` and `@Mediator.register` `ExportGraphCommand`, calling `scan_project`, `build_graph`, and `domain.graph_serializer`, then optionally persisting text to `output_path` via stdlib `pathlib.Path.write_text`.
 - `application/queries/base.py` declares `QueryHandler[IRequest, IResponse]` and `AsyncQueryHandler[IRequest, IResponse]`.
-- `application/queries/build_dependency_graph_query.py` defines `BuildDependencyGraphQueryRequest` and `BuildDependencyGraphQuery` injecting `IProjectIndexRepository`.
-- `application/queries/select_affected_tests_query.py` defines `SelectAffectedTestsQueryRequest` and `SelectAffectedTestsQuery` injecting `IProjectIndexRepository` and `IGitDiffReader`.
-- `application/queries/explain_test_impact_query.py` defines `ExplainTestImpactQueryRequest` and `ExplainTestImpactQuery` injecting `IProjectIndexRepository` and `IGitDiffReader`.
-- `application/interfaces/source_parser.py` defines `ISourceParser` (`load_pyproject`, `get_test_file_patterns`, `parse_module`).
-- `application/interfaces/git_diff_reader.py` defines `IGitDiffReader` (`get_changed_files`).
-- `application/repositories/project_index_repository.py` defines `IProjectIndexRepository` (`load_index`).
-- `application/repositories/graph_artifact_repository.py` defines `IGraphArtifactRepository` (`save_text`).
-
-### Infrastructure (`src/pytest_astgraph/infrastructure/`)
-Concrete service and repository adapters implementing Application layer ports; every abstract override carries `"""Implementation of abstract method."""` per [CONTRIBUTING.md](../CONTRIBUTING.md).
-
-- `infrastructure/services/ast_source_parser.py` implements `AstSourceParser(ISourceParser)` for TOML configuration loading and Python `ast` module parsing.
-- `infrastructure/services/git_diff_reader.py` implements `GitDiffReader(IGitDiffReader)` and `get_changed_files`, running fixed `git` subcommands with `shell=False` and translating errors into `GitDiffError`.
-- `infrastructure/repositories/filesystem_project_index_repository.py` implements `FilesystemProjectIndexRepository(IProjectIndexRepository)`, taking `ISourceParser` via constructor injection, discovering `src/`/flat/monorepo source roots, walking directories, and assembling `ProjectIndex`.
-- `infrastructure/repositories/file_graph_artifact_repository.py` implements `FileGraphArtifactRepository(IGraphArtifactRepository)` for creating parent directories and persisting serialized graph artifacts.
-
-### Composition Root (`src/pytest_astgraph/di.py`)
-Central dependency-injection setup using `inject`:
-
-- `get_bindings()` builds the default mapping from `ISourceParser`, `IGitDiffReader`, `IProjectIndexRepository`, and `IGraphArtifactRepository` to their concrete infrastructure implementations.
-- `DIContainer` encapsulates bindings, supports immutable `.override(...)` derivation, and applies bindings to `inject.Binder`.
-- `register_handlers()` imports all CQRS command and query modules so `@Mediator.register` populates `Mediator`.
-- `ensure_configured(container=None)` registers handlers and idempotently configures `inject` with default or explicit bindings.
-- `override_dependencies(container)` is a context manager that swaps `inject` bindings temporarily and restores the prior container (or clears cleanly) on exit.
+- `application/queries/build_dependency_graph_query.py` defines `BuildDependencyGraphQueryRequest` and `BuildDependencyGraphQuery`, calling `scan_project` and `build_graph`.
+- `application/queries/select_affected_tests_query.py` defines `SelectAffectedTestsQueryRequest` and `SelectAffectedTestsQuery`, coordinating `scan_project`, `get_changed_files`, `resolve_changed_paths`, and `select_from_graph`.
+- `application/queries/explain_test_impact_query.py` defines `ExplainTestImpactQueryRequest` and `ExplainTestImpactQuery`, coordinating `scan_project`, `get_changed_files`, `resolve_changed_paths`, and `explain_from_graph`.
+- `application/services/project_scanner.py` walks repository `.py` files with stdlib `os.walk` / `pathlib`, loads `pyproject.toml`, detects `src/`/flat/monorepo source roots, resolves symlinked changed paths (`resolve_changed_paths`), and delegates source parsing to `domain.ast_parser.parse_python_source`.
+- `application/services/git_diff.py` runs fixed `git` subcommands via stdlib `subprocess` (`shell=False`) and translates errors into `GitDiffError`.
 
 ### Presentation (`src/pytest_astgraph/presentation/`)
-Thin delivery adapters calling `ensure_configured()` and dispatching CQRS requests via `Mediator.send(...)`:
+Thin delivery adapters calling `ensure_handlers_registered()` and dispatching CQRS requests via `Mediator.send(...)`:
 
 - `presentation/cli.py` defines the Typer CLI (`astgraph` / `pytest-astgraph`) with `select`, `explain`, `graph` (including `--output` artifact export), `stats`, and `mcp` subcommands.
-- `presentation/plugin.py` registers pytest's `pytest11` plugin (`--astgraph*` options), lazily importing `Mediator`, `SelectAffectedTestsQueryRequest`, and `ensure_configured` inside `pytest_configure` only when enabled so disabled pytest runs incur zero startup overhead.
+- `presentation/plugin.py` registers pytest's `pytest11` plugin (`--astgraph*` options), lazily importing `Mediator`, `SelectAffectedTestsQueryRequest`, and `ensure_handlers_registered` inside `pytest_configure` only when enabled so disabled pytest runs incur zero startup overhead.
 - `presentation/mcp_server.py` implements the zero-dependency newline-delimited JSON-RPC 2.0 stdio server dispatching `SelectAffectedTestsQueryRequest` and `ExplainTestImpactQueryRequest` through `Mediator`.
 
 ---
 
 ## Module Map
-| Module                                                                                   | Layer            | Responsibilities                                                                        |
-|------------------------------------------------------------------------------------------|------------------|-----------------------------------------------------------------------------------------|
-| `src/pytest_astgraph/__init__.py`                                                        | Facade           | Backwards-compatible lazy public re-exports and Mediator-backed helper functions        |
-| `src/pytest_astgraph/__main__.py`                                                        | Entry Point      | Delegates `python -m pytest_astgraph` to `presentation.cli.main`                        |
-| `src/pytest_astgraph/di.py`                                                              | Composition Root | `DIContainer`, `get_bindings`, `register_handlers`, `ensure_configured`, override scope |
-| `src/pytest_astgraph/domain/enums.py`                                                    | Domain           | `NodeKind` and `EdgeKind` enumerations                                                  |
-| `src/pytest_astgraph/domain/exceptions.py`                                               | Domain           | `GitDiffError` and `TargetNotFoundError` domain exceptions                              |
-| `src/pytest_astgraph/domain/module.py`                                                   | Domain           | AST module, import, fixture, test item, edge, and `ProjectIndex` value objects          |
-| `src/pytest_astgraph/domain/selection.py`                                                | Domain           | `FailOpenConfig`, `SelectionResult`, and `ImpactExplanation` value objects              |
-| `src/pytest_astgraph/domain/dependency_graph_domain_service.py`                          | Domain           | `DependencyGraph`, `build_graph`, BFS impact traversal, fail-open policy, and DOT/JSON  |
-| `src/pytest_astgraph/application/mediator.py`                                            | Application      | `Mediator` registry and sync/async request dispatch                                     |
-| `src/pytest_astgraph/application/commands/base.py`                                       | Application      | `CommandHandler` and `AsyncCommandHandler` abstract base classes                        |
-| `src/pytest_astgraph/application/commands/export_graph_command.py`                       | Application      | `ExportGraphCommandRequest` and `ExportGraphCommand` for JSON/DOT rendering and saving  |
-| `src/pytest_astgraph/application/queries/base.py`                                        | Application      | `QueryHandler` and `AsyncQueryHandler` abstract base classes                            |
-| `src/pytest_astgraph/application/queries/build_dependency_graph_query.py`                | Application      | `BuildDependencyGraphQueryRequest` and `BuildDependencyGraphQuery`                      |
-| `src/pytest_astgraph/application/queries/select_affected_tests_query.py`                 | Application      | `SelectAffectedTestsQueryRequest` and `SelectAffectedTestsQuery`                        |
-| `src/pytest_astgraph/application/queries/explain_test_impact_query.py`                   | Application      | `ExplainTestImpactQueryRequest` and `ExplainTestImpactQuery`                            |
-| `src/pytest_astgraph/application/interfaces/source_parser.py`                            | Application      | `ISourceParser` abstract port for AST and `pyproject.toml` parsing                      |
-| `src/pytest_astgraph/application/interfaces/git_diff_reader.py`                          | Application      | `IGitDiffReader` abstract port for git diff discovery                                   |
-| `src/pytest_astgraph/application/repositories/project_index_repository.py`               | Application      | `IProjectIndexRepository` abstract repository port for loading `ProjectIndex`           |
-| `src/pytest_astgraph/application/repositories/graph_artifact_repository.py`              | Application      | `IGraphArtifactRepository` abstract repository port for persisting graph files          |
-| `src/pytest_astgraph/infrastructure/services/ast_source_parser.py`                       | Infrastructure   | `AstSourceParser` implementation of `ISourceParser`                                     |
-| `src/pytest_astgraph/infrastructure/services/git_diff_reader.py`                         | Infrastructure   | `GitDiffReader` implementation of `IGitDiffReader`                                      |
-| `src/pytest_astgraph/infrastructure/repositories/filesystem_project_index_repository.py` | Infrastructure   | `FilesystemProjectIndexRepository` implementation of `IProjectIndexRepository`          |
-| `src/pytest_astgraph/infrastructure/repositories/file_graph_artifact_repository.py`      | Infrastructure   | `FileGraphArtifactRepository` implementation of `IGraphArtifactRepository`              |
-| `src/pytest_astgraph/presentation/cli.py`                                                | Presentation     | Typer CLI dispatching commands and queries through `Mediator`                           |
-| `src/pytest_astgraph/presentation/plugin.py`                                             | Presentation     | Pytest `pytest11` plugin dispatching `SelectAffectedTestsQueryRequest` via `Mediator`   |
-| `src/pytest_astgraph/presentation/mcp_server.py`                                         | Presentation     | Stdio JSON-RPC 2.0 MCP server dispatching queries through `Mediator`                    |
+| Module                                                                    | Layer        | Responsibilities                                                                         |
+|---------------------------------------------------------------------------|--------------|------------------------------------------------------------------------------------------|
+| `src/pytest_astgraph/__init__.py`                                         | Facade       | Flat lazy public re-exports and Mediator-backed helper functions                         |
+| `src/pytest_astgraph/__main__.py`                                         | Entry Point  | Delegates `python -m pytest_astgraph` to `presentation.cli.main`                         |
+| `src/pytest_astgraph/domain/enums.py`                                     | Domain       | `NodeKind` and `EdgeKind` enumerations                                                   |
+| `src/pytest_astgraph/domain/exceptions.py`                                | Domain       | `GitDiffError` and `TargetNotFoundError` domain exceptions                               |
+| `src/pytest_astgraph/domain/module.py`                                    | Domain       | AST module, import, fixture, test item, edge, and `ProjectIndex` value objects           |
+| `src/pytest_astgraph/domain/selection.py`                                 | Domain       | `FailOpenConfig`, `SelectionResult`, and `ImpactExplanation` value objects               |
+| `src/pytest_astgraph/domain/ast_parser.py`                                | Domain       | Pure stdlib AST and TOML parsing with zero filesystem I/O                                |
+| `src/pytest_astgraph/domain/graph_serializer.py`                          | Domain       | Pure JSON and Graphviz DOT graph serialization                                           |
+| `src/pytest_astgraph/domain/dependency_graph_domain_service.py`           | Domain       | `DependencyGraph`, `build_graph`, BFS impact traversal, and pure fail-open policy        |
+| `src/pytest_astgraph/application/mediator.py`                             | Application  | `Mediator` registry, handler bootstrap (`ensure_handlers_registered`), and dispatch      |
+| `src/pytest_astgraph/application/commands/base.py`                        | Application  | `CommandHandler` and `AsyncCommandHandler` abstract base classes                         |
+| `src/pytest_astgraph/application/commands/export_graph_command.py`        | Application  | `ExportGraphCommandRequest` and `ExportGraphCommand` for JSON/DOT rendering and saving   |
+| `src/pytest_astgraph/application/queries/base.py`                         | Application  | `QueryHandler` and `AsyncQueryHandler` abstract base classes                             |
+| `src/pytest_astgraph/application/queries/build_dependency_graph_query.py` | Application  | `BuildDependencyGraphQueryRequest` and `BuildDependencyGraphQuery`                       |
+| `src/pytest_astgraph/application/queries/select_affected_tests_query.py`  | Application  | `SelectAffectedTestsQueryRequest` and `SelectAffectedTestsQuery`                         |
+| `src/pytest_astgraph/application/queries/explain_test_impact_query.py`    | Application  | `ExplainTestImpactQueryRequest` and `ExplainTestImpactQuery`                             |
+| `src/pytest_astgraph/application/services/project_scanner.py`             | Application  | Stdlib filesystem scanning, `pyproject.toml` reading, root detection, and path resolving |
+| `src/pytest_astgraph/application/services/git_diff.py`                    | Application  | Stdlib `subprocess` git diff reader returning normalized changed file paths              |
+| `src/pytest_astgraph/presentation/cli.py`                                 | Presentation | Typer CLI dispatching commands and queries through `Mediator`                            |
+| `src/pytest_astgraph/presentation/plugin.py`                              | Presentation | Pytest `pytest11` plugin dispatching `SelectAffectedTestsQueryRequest` via `Mediator`    |
+| `src/pytest_astgraph/presentation/mcp_server.py`                          | Presentation | Stdio JSON-RPC 2.0 MCP server dispatching queries through `Mediator`                     |
 
 ---
 

@@ -4,11 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
 from pytest_astgraph.application.queries.build_dependency_graph_query import (
     BuildDependencyGraphQueryRequest,
 )
-from pytest_astgraph.di import ensure_configured
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -33,6 +32,6 @@ def test_build_dependency_graph_query_validation_and_execution(
         "from demo.core import VAL\ndef test_val(): assert VAL == 1\n",
     )
 
-    ensure_configured()
+    ensure_handlers_registered()
     graph = Mediator.send(BuildDependencyGraphQueryRequest(repo_root=tmp_path))
     assert graph.all_test_items == ("tests/test_core.py::test_val",)
