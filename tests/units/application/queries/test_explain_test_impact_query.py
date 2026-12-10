@@ -23,7 +23,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
 
 
 def test_explain_test_impact_query_validation() -> None:
-    """`ExplainTestImpactQueryRequest` rejects empty `repo_root` or `target`."""
+    """`ExplainTestImpactQueryRequest` rejects empty root or target."""
     with pytest.raises(ValueError, match="repo_root"):
         ExplainTestImpactQueryRequest(repo_root=" ", target="tests/test_a.py")
 
@@ -32,7 +32,7 @@ def test_explain_test_impact_query_validation() -> None:
 
 
 def test_explain_test_impact_query_modes_and_errors(tmp_path: Path) -> None:
-    """`ExplainTestImpactQuery` handles impacted, upstream, missing, and git errors."""
+    """`ExplainTestImpactQuery` covers impacted, upstream, and errors."""
     _write(tmp_path, "src/demo/__init__.py", "")
     _write(tmp_path, "src/demo/math_ops.py", "def add(a, b): return a + b\n")
     _write(tmp_path, "src/demo/text_ops.py", "def upper(s): return s.upper()\n")

@@ -25,7 +25,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
 
 
 def test_select_affected_tests_query_validation() -> None:
-    """`SelectAffectedTestsQueryRequest` validates `repo_root` and `granularity`."""
+    """`SelectAffectedTestsQueryRequest` checks root and granularity."""
     with pytest.raises(ValueError, match="repo_root"):
         SelectAffectedTestsQueryRequest(repo_root="")
 
@@ -39,7 +39,7 @@ def test_select_affected_tests_query_validation() -> None:
 def test_select_affected_tests_query_execution_and_git_error_policy(
     tmp_path: Path,
 ) -> None:
-    """`SelectAffectedTestsQuery` reuses prebuilt graphs and applies fail-open."""
+    """`SelectAffectedTestsQuery` reuses graphs and applies fail-open."""
     _write(tmp_path, "src/demo/__init__.py", "")
     _write(tmp_path, "src/demo/core.py", "VAL = 1\n")
     _write(

@@ -564,9 +564,7 @@ class _GraphBuilder:
             if self.include_type_checking or not imp.in_type_checking
         ]
 
-    def _wire_literal_dynamic_imports(
-        self, mod: ModuleInfo, target_node: str
-    ) -> None:
+    def _wire_literal_dynamic_imports(self, mod: ModuleInfo, target_node: str) -> None:
         for dyn in mod.dynamic_imports:
             if dyn.literal_target:
                 self._wire_dotted_module(

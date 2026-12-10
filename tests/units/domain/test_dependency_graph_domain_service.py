@@ -1,4 +1,4 @@
-"""Unit tests for DependencyGraph construction, scoping, selection, and exports."""
+"""Unit tests for DependencyGraph construction, scoping, and exports."""
 
 from pathlib import Path
 
@@ -1112,4 +1112,3 @@ def test_z():
 
     with pytest.raises(TargetNotFoundError):
         explain_from_graph(graph, "tests/missing.py")
-

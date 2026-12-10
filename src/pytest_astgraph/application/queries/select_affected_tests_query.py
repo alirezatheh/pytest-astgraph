@@ -45,8 +45,7 @@ class SelectAffectedTestsQueryRequest:
             raise ValueError("`repo_root` must not be empty.")
         if self.granularity not in ("item", "file"):
             raise ValueError(
-                "`granularity` must be 'item' or 'file', "
-                f"got {self.granularity!r}."
+                f"`granularity` must be 'item' or 'file', got {self.granularity!r}."
             )
 
 
@@ -54,7 +53,7 @@ class SelectAffectedTestsQueryRequest:
 class SelectAffectedTestsQuery(
     QueryHandler[SelectAffectedTestsQueryRequest, SelectionResult]
 ):
-    """Orchestrate index loading, git diff lookup, and domain test selection."""
+    """Orchestrate index loading, git diff lookup, and test selection."""
 
     @inject.autoparams()
     def __init__(
@@ -72,7 +71,7 @@ class SelectAffectedTestsQuery(
             request: Validated selection query parameters.
 
         Returns:
-            `SelectionResult` containing selected/skipped tests and diagnostics.
+            `SelectionResult` with selected/skipped tests and diagnostics.
 
         Raises:
             GitDiffError: If reading git diff fails and fail-open is disabled.

@@ -24,7 +24,7 @@ class CommandHandler(ABC, Generic[IRequest, IResponse]):
 
 
 class AsyncCommandHandler(ABC, Generic[IRequest, IResponse]):
-    """Base class for asynchronous command handlers in the Application layer."""
+    """Base class for async command handlers in the Application layer."""
 
     @abstractmethod
     async def handle(self, request: IRequest) -> IResponse:

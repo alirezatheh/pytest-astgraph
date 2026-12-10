@@ -30,7 +30,7 @@ from pytest_astgraph.infrastructure.services.git_diff_reader import GitDiffReade
 
 
 def test_di_container_default_bindings_and_ensure_configured() -> None:
-    """`DIContainer` wires all four ports and `ensure_configured` is idempotent."""
+    """`DIContainer` wires all four ports and `ensure_configured` works."""
     inject.clear()
     di_module._active_container = None
 

@@ -1,4 +1,4 @@
-"""Unit tests for domain value objects, enums, exceptions, and selection types."""
+"""Unit tests for domain value objects, enums, exceptions, and selection."""
 
 from pytest_astgraph.domain.enums import EdgeKind, NodeKind
 from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
@@ -88,7 +88,7 @@ def test_selection_result_ratios_and_serialization() -> None:
 
 
 def test_domain_enums_exceptions_and_aliases() -> None:
-    """Domain enums, exceptions, `DynamicImport`, and `ImpactExplanation` work."""
+    """Domain enums, exceptions, `DynamicImport`, and explanations work."""
     assert NodeKind.TEST_ITEM.value == "test_item"
     assert EdgeKind.IMPORTS.value == "imports"
     assert DynamicImport is DynamicImportRef

@@ -9,7 +9,7 @@ from pytest_astgraph.application.interfaces.git_diff_reader import IGitDiffReade
 
 
 def test_igit_diff_reader_is_abstract_and_raises_not_implemented() -> None:
-    """`IGitDiffReader` cannot be instantiated directly and enforces override."""
+    """`IGitDiffReader` cannot be instantiated and enforces overrides."""
     with pytest.raises(TypeError):
         IGitDiffReader()  # type: ignore[abstract]
 

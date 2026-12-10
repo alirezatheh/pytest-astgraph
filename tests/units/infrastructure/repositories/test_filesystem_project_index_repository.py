@@ -1,4 +1,4 @@
-"""Unit tests for `FilesystemProjectIndexRepository` and source root detection."""
+"""Unit tests for `FilesystemProjectIndexRepository` and root detection."""
 
 from pathlib import Path
 

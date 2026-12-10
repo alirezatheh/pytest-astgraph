@@ -1,4 +1,4 @@
-"""Abstract interface for parsing Python source modules and `pyproject.toml`."""
+"""Abstract interface for parsing Python modules and `pyproject.toml`."""
 
 from abc import ABC, abstractmethod
 from pathlib import Path

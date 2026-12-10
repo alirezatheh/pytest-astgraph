@@ -10,7 +10,7 @@ from pytest_astgraph.infrastructure.repositories.file_graph_artifact_repository 
 def test_file_graph_artifact_repository_creates_parents_and_writes_utf8(
     tmp_path: Path,
 ) -> None:
-    """`FileGraphArtifactRepository.save_text` creates parent dirs and writes."""
+    """`FileGraphArtifactRepository.save_text` creates dirs and writes."""
     repo = FileGraphArtifactRepository()
     destination = tmp_path / "nested" / "dir" / "graph.json"
 

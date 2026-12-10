@@ -9,7 +9,7 @@ from pytest_astgraph.application.interfaces.source_parser import ISourceParser
 
 
 def test_isource_parser_is_abstract_and_raises_not_implemented() -> None:
-    """`ISourceParser` cannot be instantiated directly and enforces overrides."""
+    """`ISourceParser` cannot be instantiated and enforces overrides."""
     with pytest.raises(TypeError):
         ISourceParser()  # type: ignore[abstract]
 

@@ -32,7 +32,7 @@ class _UnregisteredRequest:
 def test_mediator_register_send_and_send_async(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`Mediator` dispatches sync and async requests and keeps first handler."""
+    """`Mediator` dispatches sync/async requests and keeps first handler."""
     monkeypatch.setattr(mediator_module, "__handlers__", {})
 
     @Mediator.register
@@ -76,7 +76,7 @@ def test_mediator_validation_and_error_cases(
         Mediator.register(_WrongArity)
 
     class _MissingAnnotation:
-        def handle(self, request):  # type: ignore[no-untyped-def]
+        def handle(self, request):  # type: ignore  # noqa: ANN001, ANN201
             return request
 
     with pytest.raises(InvalidHandlerError):

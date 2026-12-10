@@ -21,7 +21,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
 def test_build_dependency_graph_query_validation_and_execution(
     tmp_path: Path,
 ) -> None:
-    """`BuildDependencyGraphQuery` validates request and builds graph via DI."""
+    """`BuildDependencyGraphQuery` validates input and builds a graph."""
     with pytest.raises(ValueError, match="repo_root"):
         BuildDependencyGraphQueryRequest(repo_root="  ")
 

@@ -21,7 +21,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
 
 
 def test_export_graph_command_request_validation() -> None:
-    """`ExportGraphCommandRequest` rejects empty root, invalid format, empty path."""
+    """`ExportGraphCommandRequest` validates root, format, and path."""
     with pytest.raises(ValueError, match="repo_root"):
         ExportGraphCommandRequest(repo_root="   ")
 
@@ -38,7 +38,7 @@ def test_export_graph_command_request_validation() -> None:
 def test_export_graph_command_renders_json_dot_and_persists_artifact(
     tmp_path: Path,
 ) -> None:
-    """`ExportGraphCommand` renders JSON and DOT and saves when path is given."""
+    """`ExportGraphCommand` renders JSON/DOT and saves output paths."""
     _write(tmp_path, "src/demo/__init__.py", "")
     _write(tmp_path, "src/demo/core.py", "VAL = 1\n")
     _write(

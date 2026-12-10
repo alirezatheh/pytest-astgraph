@@ -31,17 +31,17 @@ def test_parse_name_status_handles_renames_copies_and_prefixes() -> None:
     assert parsed == ["a.py", "old.py", "new.py", "src.py", "dst.py"]
 
 
+def _raise_git_not_found(*_args: object, **_kwargs: object) -> object:
+    raise FileNotFoundError("git")
+
+
 def test_missing_git_binary_raises_git_diff_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Missing `git` executable raises `GitDiffError`."""
-
     # Simulate an environment where the `git` binary is unavailable.
-    def _raise_not_found(*_args: object, **_kwargs: object) -> object:
-        raise FileNotFoundError("git")
-
-    monkeypatch.setattr(git_diff_module.subprocess, "run", _raise_not_found)
+    monkeypatch.setattr(git_diff_module.subprocess, "run", _raise_git_not_found)
     with pytest.raises(GitDiffError, match="git executable not found"):
         get_changed_files(tmp_path)
 
