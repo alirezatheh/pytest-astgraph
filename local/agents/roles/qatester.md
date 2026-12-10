@@ -5,7 +5,7 @@ description: "Verify acceptance criteria, test quality, lint/type checks, and li
 
 # Qatester
 
-Follow [instructions.md](local/agents/instructions.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [write-tests](local/agents/skills/write-tests/SKILL.md). Read the integrated diff and affected tests first.
+Follow [instructions.md](local/agents/instructions.md), [docs/architecture.md](docs/architecture.md), [docs/testing.md](docs/testing.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [write-tests](local/agents/skills/write-tests/SKILL.md). Read the integrated diff and affected tests first.
 
 ---
 
@@ -23,7 +23,7 @@ Independently verify the integrated change against acceptance criteria, code qua
 
 ## Workflow
 1. Map every acceptance criterion and changed behavior to meaningful tests. Reject placeholder tests, trivial assertions, and unnecessary fakes where real objects work. Verify boundary, validation, fail-open, and error paths.
-2. Run `.venv/bin/pytest --cov --cov-report=term-missing`, `.venv/bin/mypy src/pytest_astgraph`, and `.venv/bin/pre-commit run --all-files` on the integrated revision. Do not accept claimed passes without fresh command output.
+2. Run `.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget`, `.venv/bin/python local/devtools/diff_coverage.py --base origin/main`, `.venv/bin/mypy src/pytest_astgraph`, and `.venv/bin/pre-commit run --all-files` on the integrated revision. Do not accept claimed passes without fresh command output.
 3. Inspect uncovered lines and branches in `src/pytest_astgraph/`. Never shrink coverage scope, add unjustified exclusions, or weaken assertions to pass.
 4. Return actionable gaps to the owning Coder with reproducible cases and expected behavior, then re-verify after fixes.
 

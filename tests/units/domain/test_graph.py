@@ -2,16 +2,14 @@
 
 from pathlib import Path
 
-from pytest_astgraph.graph import (
+from pytest_astgraph.domain.graph import (
     DependencyGraph,
-    Edge,
-    EdgeKind,
-    NodeKind,
     _format_edge_label,
     _merge_frozen_attrs,
     build_graph,
 )
-from pytest_astgraph.parser import parse_project
+from pytest_astgraph.domain.models import Edge, EdgeKind, NodeKind
+from pytest_astgraph.infrastructure.parser import parse_project
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -732,3 +730,108 @@ def test_hidden_star():
         ]
     )
     assert closure_start.startswith("src/ext/__init__.py ")
+
+
+def test_graph_cycle_diamond_plugin_and_unresolved_reexport_branches(
+    tmp_path: Path,
+) -> None:
+    """Cycles, diamonds, repeated plugins, and unresolved re-exports work."""
+    _write(
+        tmp_path,
+        "src/edge/__init__.py",
+        """
+import third_party_missing as ext_alias
+from external_missing import missing_sym
+from .star_no_all import *
+from .star_broken import *
+""",
+    )
+    _write(tmp_path, "src/edge/star_no_all.py", "OTHER = 1\n")
+    _write(
+        tmp_path,
+        "src/edge/star_broken.py",
+        "from nonexistent_pkg import GHOST\n",
+    )
+    _write(tmp_path, "src/edge/common.py", "COMMON = 1\n")
+    _write(tmp_path, "src/edge/left.py", "from edge.common import COMMON\nL = COMMON\n")
+    _write(
+        tmp_path, "src/edge/right.py", "from edge.common import COMMON\nR = COMMON\n"
+    )
+    _write(
+        tmp_path,
+        "src/edge/rel_bounds.py",
+        """
+from .....too_deep import x
+from .. import top_level_empty_anchor
+""",
+    )
+    _write(
+        tmp_path,
+        "tests/shared_plugin.py",
+        """
+import pytest
+
+@pytest.fixture
+def shared_fx():
+    return 1
+""",
+    )
+    _write(
+        tmp_path,
+        "tests/conftest.py",
+        """
+import pytest
+pytest_plugins = ["tests.shared_plugin", "tests.conftest"]
+
+@pytest.fixture
+def self_named(self_named):
+    return self_named
+""",
+    )
+    _write(
+        tmp_path,
+        "tests/sub/conftest.py",
+        'pytest_plugins = ["tests.shared_plugin"]\n',
+    )
+    _write(
+        tmp_path,
+        "tests/sub/test_branches.py",
+        """
+from unittest import mock
+from edge import ext_alias, missing_sym, GHOST, NOT_ANYWHERE
+from edge.left import L
+from edge.right import R
+
+def _ping():
+    return _pong()
+
+def _pong():
+    return _ping() + L
+
+def test_diamond_and_cycle():
+    with mock.patch("external_unmapped_lib.mod.fn"):
+        assert L + R + _ping()
+
+def test_reexports(shared_fx, self_named):
+    assert (ext_alias, missing_sym, GHOST, NOT_ANYWHERE, shared_fx, self_named)
+""",
+    )
+
+    graph = build_graph(parse_project(tmp_path))
+
+    # Diamond upstream dependencies visit `common.py` from both branches.
+    upstream = graph.upstream_dependencies(
+        "tests/sub/test_branches.py::test_diamond_and_cycle"
+    )
+    assert "src/edge/common.py" in upstream
+    assert "src/edge/left.py" in upstream
+    assert "src/edge/right.py" in upstream
+
+    # `reconstruct_path` breaks safely if passed a cyclic parent mapping.
+    cyclic_parent = {
+        "a": Edge(source="b", target="a", kind=EdgeKind.IMPORTS),
+        "b": Edge(source="a", target="b", kind=EdgeKind.IMPORTS),
+    }
+    cycle_path = graph.reconstruct_path("a", cyclic_parent)
+    assert len(cycle_path) == 2
+

@@ -5,7 +5,7 @@ description: "Analyze requirements, split work into isolated tasks, and coordina
 
 # Specifier
 
-Follow [instructions.md](local/agents/instructions.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Read only the modules and documentation needed to make the plan concrete.
+Follow [instructions.md](local/agents/instructions.md), [docs/architecture.md](docs/architecture.md), [docs/testing.md](docs/testing.md), and [CONTRIBUTING.md](CONTRIBUTING.md). Read only the modules and documentation needed to make the plan concrete.
 
 ---
 

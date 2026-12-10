@@ -27,6 +27,7 @@ jobs:
       - run: python local/precommit/check_test_layout.py
       - run: python local/precommit/check_markdown_guidelines.py $(git ls-files '*.md')
       - run: mypy src/pytest_astgraph
+      - run: python local/devtools/complexity_report.py --output .complexity-report && rm -rf .complexity-report
 
   test:
     runs-on: ubuntu-latest
@@ -40,4 +41,4 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - run: pytest --cov --cov-report=term-missing
+      - run: pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget

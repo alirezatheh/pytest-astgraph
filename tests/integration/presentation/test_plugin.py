@@ -191,8 +191,7 @@ def test_plugin_preserves_inherited_and_outside_root_tests(
         encoding="utf-8",
     )
     (root / "tests" / "test_other.py").write_text(
-        "def test_unrelated():\n    assert True\n",
-        encoding="utf-8",
+        "def test_unrelated():\n    assert True\n", encoding="utf-8"
     )
 
     result = pytester.runpytest("--astgraph-changed=src/pkg/core.py")

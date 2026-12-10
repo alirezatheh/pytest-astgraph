@@ -5,24 +5,27 @@ description: Add or update tests for pytest-astgraph following CONTRIBUTING.md �
 
 # Adding Tests for a Change
 
-[CONTRIBUTING.md](CONTRIBUTING.md) sets the repository's testing rules. This skill lays out the practical order of steps for adding or updating tests in `pytest-astgraph`.
+[docs/testing.md](docs/testing.md) and [CONTRIBUTING.md](CONTRIBUTING.md) set the repository's testing rules. This skill lays out the practical order of steps for adding or updating tests in `pytest-astgraph`.
 
-Prefer writing the test first when reproducing a bug or defining a new edge case so the API ergonomics are exercised immediately.
+Prefer writing the test first (Red-Green-Refactor) when reproducing a bug or defining a new edge case so the API ergonomics are exercised immediately.
 
 ---
 
 ## Step 1 — Choose the Right Suite
 | What the test exercises                                                                                            | Suite                |
 |--------------------------------------------------------------------------------------------------------------------|----------------------|
-| Pure parsing, graph traversal, path matching, config loading, or helper logic                                      | `tests/units/`       |
+| Pure domain graph, models, architecture boundaries, application orchestration, parser, or presentation helpers     | `tests/units/`       |
 | Real git repositories (`git diff`), Typer CLI invocations, pytest `pytester` runs, or MCP JSON-RPC stdio workflows | `tests/integration/` |
+
+Tests under `tests/integration/` receive `@pytest.mark.integration` automatically from `tests/conftest.py` — never add it by hand.
 
 ---
 
 ## Step 2 — Place the File Where Its Subject Lives
 `tests/units/` and `tests/integration/` mirror `src/pytest_astgraph/` down the directory tree:
-- Tests for `src/pytest_astgraph/parser.py` go in `tests/units/test_parser.py` (or another `tests/units/test_*.py` file).
-- Integration tests for `src/pytest_astgraph/cli.py` go in `tests/integration/test_cli.py`.
+- Tests for `src/pytest_astgraph/domain/graph.py` go in `tests/units/domain/test_graph.py`.
+- Tests for `src/pytest_astgraph/infrastructure/parser.py` go in `tests/units/infrastructure/test_parser.py`.
+- Integration tests for `src/pytest_astgraph/presentation/cli.py` go in `tests/integration/presentation/test_cli.py`.
 
 Run the layout check to confirm placement:
 
@@ -40,21 +43,22 @@ Run the layout check to confirm placement:
 - Name tests after the scenario and expected behavior (for example, `test_select_triggers_fail_open_when_conftest_changes`), not `test_select_2`.
 - Put shared setup in `conftest.py` fixtures rather than class attributes or helper methods.
 
-### Prefer Real Objects over Hand-Written Doubles
-- Use real `parse_project`, `build_graph`, `DependencyGraph`, `select_affected_tests`, `FailOpenConfig`, `handle_request`, `tmp_path` directories, real `git init` / `git commit` repos, and pytest's `pytester` fixture instead of fake classes.
+### No Hand-Written Test Doubles
+- Use real `AstSourceParser`, `GitDiffReader`, `DependencyGraph`, `build_graph`, `select_affected_tests`, `explain_test_impact`, `FailOpenConfig`, `handle_request`, `tmp_path` directories, real `git init` / `git commit` repos, and pytest's `pytester` fixture instead of `_Fake*`/`_Stub*`/`Mock*` classes.
 - Only patch a narrow external boundary (such as simulating a missing `git` executable) on a real call with `monkeypatch`, and add a standalone comment above explaining why.
 - Never patch the unit under test to fake its own behavior.
 
 ---
 
-## Step 4 — Verify Coverage and Linters
-Run pytest with branch coverage enabled:
+## Step 4 — Verify 100% Coverage, Budget, and Linters
+Run pytest with 100% branch coverage and the per-test time budget enabled:
 
 ```bash
-.venv/bin/pytest --cov --cov-report=term-missing
+.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget
+.venv/bin/python local/devtools/diff_coverage.py --base origin/main
 ```
 
-`pyproject.toml` sets `branch = true` and `skip_covered = true`, so any file omitted from the report is already at 100% line and branch coverage. Treat remaining missing lines and partial branches as a checklist: either cover real edge cases or simplify unreachable dead branches instead of hiding them with unjustified exclusions.
+`pyproject.toml` sets `branch = true` and `skip_covered = true` (without a global `fail_under`, so targeted runs stay convenient). Treat remaining missing lines and partial branches as a checklist: cover real edge cases or delete genuinely unreachable dead code instead of hiding behind `# pragma: no cover`.
 
 Also run type checks and pre-commit hooks before finishing:
 
@@ -67,9 +71,10 @@ Also run type checks and pre-commit hooks before finishing:
 
 ## Review Checklist
 - [ ] Every new or changed behavior has a test that fails without the change
-- [ ] Plain module-level functions with PEP 484 type hints and Google-style docstrings
+- [ ] Plain module-level functions with PEP 484 type hints and Google-style docstrings (no `class Test...`)
 - [ ] AAA structure and behavior-oriented test names
-- [ ] Real objects and fixtures used instead of hand-written doubles
+- [ ] No hand-written test doubles and no hand-written `@pytest.mark.integration` marks
 - [ ] Test files sit in `tests/units/` or `tests/integration/` mirroring `src/pytest_astgraph/`
-- [ ] `.venv/bin/pytest --cov --cov-report=term-missing` passes with missing lines and branches closed
+- [ ] `.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget` passes
+- [ ] `.venv/bin/python local/devtools/diff_coverage.py --base origin/main` passes
 - [ ] `.venv/bin/pre-commit run --all-files` exits 0

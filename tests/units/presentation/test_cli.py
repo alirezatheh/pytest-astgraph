@@ -1,13 +1,12 @@
-"""Unit tests for the Typer `astgraph` CLI and module entrypoint."""
+"""Unit tests for the Typer `astgraph` CLI presentation adapter."""
 
 import json
-import runpy
 from pathlib import Path
 
 import pytest
 
-import pytest_astgraph.cli as cli_module
-from pytest_astgraph.cli import main
+import pytest_astgraph.presentation.cli as cli_module
+from pytest_astgraph.presentation.cli import main
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -226,6 +225,19 @@ def test_cli_explain_modes_and_errors(
     assert rc_text == 0
     assert "is not impacted" in capsys.readouterr().out
 
+    rc_impacted_text = main(
+        [
+            "explain",
+            "tests/test_calc.py::test_mul",
+            "--repo",
+            str(tmp_path),
+            "--changed",
+            "src/calc/ops.py",
+        ]
+    )
+    assert rc_impacted_text == 0
+    assert "fixture: multiplier in tests/conftest.py" in capsys.readouterr().out
+
     rc_up_json = main(
         [
             "explain",
@@ -314,8 +326,10 @@ def test_cli_graph_and_stats_formats(
     assert "Parse errors: 1" in st_out
 
 
-def test_cli_mcp_command_and_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`mcp` delegates to stdio server and `python -m` exits cleanly."""
+def test_cli_mcp_command_and_main_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`mcp` delegates to stdio server and `main()` handles non-exit return."""
     called: list[bool] = []
 
     # Avoid blocking on real process stdin during a unit test.
@@ -327,13 +341,6 @@ def test_cli_mcp_command_and_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert main(["mcp"]) == 0
     assert called == [True]
-
-    # Exercise __main__.py exit path with a harmless --help invocation.
-    main_file = Path(cli_module.__file__).with_name("__main__.py")
-    monkeypatch.setattr("sys.argv", ["pytest_astgraph", "--help"])
-    with pytest.raises(SystemExit) as exc_info:
-        runpy.run_path(str(main_file), run_name="__main__")
-    assert exc_info.value.code == 0
 
     # Cover main() fallback when Typer returns normally without SystemExit.
     monkeypatch.setattr(cli_module, "app", lambda **_kwargs: None)

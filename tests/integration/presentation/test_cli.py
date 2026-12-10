@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pytest_astgraph.cli import main
+from pytest_astgraph.presentation.cli import main
 
 
 def _write(root: Path, rel: str, content: str) -> Path:

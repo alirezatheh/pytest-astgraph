@@ -146,20 +146,22 @@ python benchmarks/run_benchmark.py --mode git --clone https://github.com/pallets
 ---
 
 ## How It Works
-1. **AST Indexing (`parser.py`)**: Auto-detects `src/`, flat, and nested monorepo source roots; parses absolute/relative imports, `TYPE_CHECKING` guards, `__init__.py` re-export bindings, `mock.patch` / `monkeypatch.setattr` string targets, dynamic import calls, `conftest.py` fixtures (including `autouse`, custom `name=`, scope, hooks), `pytest_plugins`, `@pytest.mark.usefixtures`, `request.getfixturevalue`, and `@pytest.mark.parametrize` (handling `indirect`).
-2. **Unified Graph (`graph.py`)**: Connects source modules, symbol-aware `__init__.py` re-exports (avoiding barrel-file hub fan-out while still propagating direct `__init__.py` edits and wildcard/bare imports), directory-scoped `conftest.py` fixture hierarchies (including child shadowing & `super` overrides), fixture-to-fixture chains, and test items.
-3. **Stateless Selection (`selector.py`)**: Reads changed files from `git diff --name-status` (tracking renames, deletions, staged/unstaged, and untracked files), evaluates fail-open sentinel rules, runs single-pass BFS reachability, and reconstructs shortest-path explanations.
+`pytest-astgraph` follows Clean Architecture across four layers (`domain/`, `application/`, `infrastructure/`, `presentation/`); see [docs/architecture.md](docs/architecture.md) for the layer map and dependency rule.
+
+1. **AST Indexing (`infrastructure/parser.py`)**: Auto-detects `src/`, flat, and nested monorepo source roots; parses absolute/relative imports, `TYPE_CHECKING` guards, `__init__.py` re-export bindings, `mock.patch` / `monkeypatch.setattr` string targets, dynamic import calls, `conftest.py` fixtures (including `autouse`, custom `name=`, scope, hooks), `pytest_plugins`, `@pytest.mark.usefixtures`, `request.getfixturevalue`, and `@pytest.mark.parametrize` (handling `indirect`).
+2. **Unified Graph (`domain/graph.py`)**: Pure dependency graph connecting source modules, symbol-aware `__init__.py` re-exports (avoiding barrel-file hub fan-out while still propagating direct `__init__.py` edits and wildcard/bare imports), directory-scoped `conftest.py` fixture hierarchies (including child shadowing & `super` overrides), fixture-to-fixture chains, and test items.
+3. **Stateless Selection (`application/selector.py` & `infrastructure/git_diff.py`)**: Reads changed files from `git diff --name-status` (tracking renames, deletions, staged/unstaged, and untracked files), evaluates fail-open sentinel rules, runs single-pass BFS reachability, and reconstructs shortest-path explanations.
 
 ---
 
 ## Development
-See [CONTRIBUTING.md](CONTRIBUTING.md) for full coding, testing, commit, and documentation guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/architecture.md](docs/architecture.md), and [docs/testing.md](docs/testing.md) for architecture, coding, testing, commit, and documentation guidelines.
 
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg
-.venv/bin/pytest --cov --cov-report=term-missing
+.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget
 .venv/bin/mypy src/pytest_astgraph
 .venv/bin/pre-commit run --all-files
 ```

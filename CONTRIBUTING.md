@@ -53,10 +53,11 @@ For all code files we use a maximum line length of `88`.
 - Document all public modules, classes, functions, and methods using [Google-style docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings).
 - When defining an abstract interface (`ABC`), write the full docstring (summary, `Args`, `Returns`, `Raises`) on the abstract method; concrete overrides carry `"""Implementation of abstract method."""` with any implementation notes placed as standalone comments inside the body.
 - Wrap parameter and entity names in single backticks (`` `name` ``) in docstrings and comments.
-- Use absolute imports for local modules under `src/` (for example, `from pytest_astgraph.graph import DependencyGraph`).
+- Use absolute imports for local modules under `src/` (for example, `from pytest_astgraph.domain.graph import DependencyGraph`).
+- Follow the Clean Architecture layer boundaries documented in [docs/architecture.md](docs/architecture.md): `domain` imports only standard library modules, `application` imports only `domain` and `application.interfaces`, `infrastructure` implements `application.interfaces`, and `presentation` composes adapters for CLI, pytest, and MCP entry points.
 - Use `pathlib` instead of `os.path`.
 - Use `os.getenv` instead of reading from `os.environ`.
-- Use [Typer](https://typer.tiangolo.com/) for CLI tools instead of `argparse` or `click` (stdlib-only hook scripts under `local/precommit/` are exempt).
+- Use [Typer](https://typer.tiangolo.com/) for CLI tools instead of `argparse` or `click` (stdlib-only hook and devtool scripts under `local/precommit/` and `local/devtools/` are exempt).
 - Never start a Python file with a shebang (`#!/usr/bin/env python3`); entrypoints run via `python -m` or console scripts.
 - Never keep an empty `__init__.py`. Either give it real content or include `"""NOTE: Do not remove this file."""`; otherwise omit it.
 - Prefer keyword arguments when the passed variable name differs from the parameter name:
@@ -76,14 +77,18 @@ For all code files we use a maximum line length of `88`.
   ```
 
 ### Testing
+See [docs/testing.md](docs/testing.md) for the complete TDD workflow, 100% line and branch coverage gate, per-test time budget, automatic `@pytest.mark.integration` marking, complexity tracking, and review checklist.
+
 - All behavior changes must include tests that fail without the change.
 - Organize tests under `tests/units/` and `tests/integration/` mirroring `src/pytest_astgraph/` down the directory tree. Run `.venv/bin/python local/precommit/check_test_layout.py` to check placement.
+- Never add `@pytest.mark.integration` by hand; `tests/conftest.py` applies it automatically to every test under `tests/integration/`.
 - Write plain module-level test functions with PEP 484 annotations and Google-style docstrings. Never group tests inside `class Test...` containers; put shared setup in `conftest.py` fixtures.
 - Structure tests using Arrange, Act, Assert (AAA) with descriptive names that state the scenario and expected behavior.
-- Use real objects (`ASTParser`, `DependencyGraph`, `TestSelector`, temporary git repos via `tmp_path`, pytest's `pytester`) instead of hand-written fakes. Only patch narrow external boundaries when unavoidable, with a comment explaining why.
-- Cover both line and branch paths cleanly:
+- Use real objects (`AstSourceParser`, `GitDiffReader`, `DependencyGraph`, `select_affected_tests`, temporary git repos via `tmp_path`, pytest's `pytester`) instead of hand-written doubles. Only patch narrow external boundaries when unavoidable, with a standalone comment explaining why.
+- Cover 100% of lines and branches cleanly within the per-test time budget:
   ```bash
-  .venv/bin/pytest --cov --cov-report=term-missing
+  .venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget
+  .venv/bin/python local/devtools/diff_coverage.py --base origin/main
   ```
 
 ### Visual Studio Code
@@ -108,8 +113,10 @@ python3 -m venv .venv
 Run tests, coverage, and type checks directly through `.venv/bin/`:
 
 ```bash
-.venv/bin/pytest --cov --cov-report=term-missing
+.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget
 .venv/bin/mypy src/pytest_astgraph
+.venv/bin/python local/devtools/diff_coverage.py --base origin/main
+.venv/bin/python local/devtools/complexity_report.py --output .complexity-report
 ```
 
 ### Pre-Commit Hooks

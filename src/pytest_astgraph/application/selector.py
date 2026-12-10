@@ -1,284 +1,24 @@
-"""Git diff integration, safe fail-open rules, and test selection engine."""
+"""Application use cases for graph construction, selection, and explanation."""
 
 import fnmatch
-
-# Subprocess runs fixed git subcommands with argument lists and shell=False.
-import subprocess  # nosec B404
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
-from pytest_astgraph.graph import DependencyGraph, Edge, NodeKind, build_graph
-from pytest_astgraph.parser import ModuleInfo, parse_project
-
-DEFAULT_SENTINEL_PATTERNS: tuple[str, ...] = (
-    "pyproject.toml",
-    "pytest.ini",
-    "setup.cfg",
-    "setup.py",
-    "tox.ini",
-    "requirements*.txt",
-    "poetry.lock",
-    "uv.lock",
-    "pdm.lock",
-    "Pipfile.lock",
+from pytest_astgraph.application.interfaces import IGitDiffReader, ISourceParser
+from pytest_astgraph.domain.graph import DependencyGraph, build_graph
+from pytest_astgraph.domain.models import (
+    ROOT_CONFTEST_PATHS,
+    Edge,
+    FailOpenConfig,
+    GitDiffError,
+    ImpactExplanation,
+    ModuleInfo,
+    NodeKind,
+    SelectionResult,
+    TargetNotFoundError,
 )
-
-ROOT_CONFTEST_PATHS: frozenset[str] = frozenset(
-    {
-        "conftest.py",
-        "tests/conftest.py",
-        "test/conftest.py",
-    }
-)
-
-
-class GitDiffError(RuntimeError):
-    """Raised when git diff invocation fails."""
-
-
-@dataclass(frozen=True)
-class FailOpenConfig:
-    """Configuration for safe fail-open fallback behavior."""
-
-    enabled: bool = True
-    sentinel_patterns: tuple[str, ...] = DEFAULT_SENTINEL_PATTERNS
-    fail_open_on_root_conftest: bool = True
-    fail_open_on_dynamic_imports: bool = False
-
-    @classmethod
-    def from_pyproject(
-        cls,
-        pyproject: dict[str, Any],
-        *,
-        enabled: bool | None = None,
-        fail_open_on_dynamic_imports: bool | None = None,
-    ) -> "FailOpenConfig":
-        """Build a `FailOpenConfig` from parsed `[tool.astgraph]` settings.
-
-        Args:
-            pyproject: Parsed `pyproject.toml` dictionary.
-            enabled: Optional override for enabling fail-open checks.
-            fail_open_on_dynamic_imports: Optional override for dynamic import
-                fail-open behavior.
-
-        Returns:
-            Resolved `FailOpenConfig` instance.
-        """
-        tool = pyproject.get("tool", {})
-        cfg = tool.get("astgraph", {}) if isinstance(tool, dict) else {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-
-        base_enabled = bool(cfg.get("fail_open", True)) if enabled is None else enabled
-        raw_sentinels = cfg.get("sentinel_patterns")
-        if isinstance(raw_sentinels, list) and all(
-            isinstance(s, str) for s in raw_sentinels
-        ):
-            sentinels = tuple(raw_sentinels)
-        else:
-            extra = cfg.get("extra_sentinel_patterns", [])
-            extra_tuple = (
-                tuple(s for s in extra if isinstance(s, str))
-                if isinstance(extra, list)
-                else ()
-            )
-            sentinels = (*DEFAULT_SENTINEL_PATTERNS, *extra_tuple)
-
-        root_cf = bool(cfg.get("fail_open_on_root_conftest", True))
-        dyn_fail = (
-            bool(cfg.get("fail_open_on_dynamic_imports", False))
-            if fail_open_on_dynamic_imports is None
-            else fail_open_on_dynamic_imports
-        )
-        return cls(
-            enabled=base_enabled,
-            sentinel_patterns=sentinels,
-            fail_open_on_root_conftest=root_cf,
-            fail_open_on_dynamic_imports=dyn_fail,
-        )
-
-
-@dataclass
-class SelectionResult:
-    """Result of impact-based test selection."""
-
-    repo_root: str
-    changed_files: list[str]
-    selected_files: list[str]
-    selected_items: list[str]
-    skipped_files: list[str]
-    skipped_items: list[str]
-    total_test_files: int
-    total_test_items: int
-    granularity: Literal["item", "file"] = "item"
-    fallback_triggered: bool = False
-    fallback_reason: str | None = None
-    explanations: dict[str, list[Edge]] = field(default_factory=dict)
-    formatted_explanations: dict[str, str] = field(default_factory=dict)
-    warnings: list[str] = field(default_factory=list)
-    parse_time_ms: float = 0.0
-    select_time_ms: float = 0.0
-    graph: DependencyGraph | None = field(default=None, repr=False)
-
-    @property
-    def skipped_item_ratio(self) -> float:
-        """Return fraction of total test items skipped."""
-        if self.total_test_items == 0:
-            return 0.0
-        return len(self.skipped_items) / self.total_test_items
-
-    @property
-    def skipped_file_ratio(self) -> float:
-        """Return fraction of total test files skipped."""
-        if self.total_test_files == 0:
-            return 0.0
-        return len(self.skipped_files) / self.total_test_files
-
-    def to_dict(self, *, include_explanations: bool = True) -> dict[str, Any]:
-        """Serialize this selection result to a JSON-compatible dictionary.
-
-        Args:
-            include_explanations: Whether to include dependency path entries.
-
-        Returns:
-            Dictionary representation of this selection result.
-        """
-        payload: dict[str, Any] = {
-            "repo_root": self.repo_root,
-            "changed_files": self.changed_files,
-            "granularity": self.granularity,
-            "selected_files": self.selected_files,
-            "selected_items": self.selected_items,
-            "skipped_files": self.skipped_files,
-            "skipped_items": self.skipped_items,
-            "total_test_files": self.total_test_files,
-            "total_test_items": self.total_test_items,
-            "skipped_item_pct": round(self.skipped_item_ratio * 100.0, 1),
-            "skipped_file_pct": round(self.skipped_file_ratio * 100.0, 1),
-            "fallback_triggered": self.fallback_triggered,
-            "fallback_reason": self.fallback_reason,
-            "warnings": self.warnings,
-            "parse_time_ms": round(self.parse_time_ms, 2),
-            "select_time_ms": round(self.select_time_ms, 2),
-        }
-        if include_explanations:
-            payload["explanations"] = {
-                target: {
-                    "summary": self.formatted_explanations.get(target, ""),
-                    "path": [edge.to_dict() for edge in edges],
-                }
-                for target, edges in self.explanations.items()
-            }
-        return payload
-
-
-def _run_git(repo_root: Path, args: list[str]) -> str:
-    # Controlled git subcommand invocation without shell interpolation.
-    try:
-        proc = subprocess.run(  # nosec B603 B607
-            ["git", *args],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise GitDiffError("git executable not found") from exc
-    if proc.returncode != 0:
-        stderr = (
-            proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
-        )
-        raise GitDiffError(f"git {' '.join(args)} failed: {stderr}")
-    return proc.stdout
-
-
-def _parse_name_status(output: str, git_prefix: str) -> list[str]:
-    paths: list[str] = []
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        status = parts[0]
-        raw_paths = (
-            parts[1:3]
-            if (status.startswith(("R", "C")) and len(parts) >= 3)
-            else [parts[1]]
-        )
-        for path_str in raw_paths:
-            norm = path_str.replace("\\", "/")
-            if git_prefix:
-                if not norm.startswith(git_prefix):
-                    continue
-                norm = norm[len(git_prefix) :]
-            if norm:
-                paths.append(norm)
-    return paths
-
-
-def get_changed_files(
-    repo_root: str | Path,
-    *,
-    diff_ref: str | None = None,
-    include_working_tree: bool = True,
-) -> list[str]:
-    """Collect changed file paths relative to `repo_root` via git.
-
-    Args:
-        repo_root: Path to the git repository or subdirectory root.
-        diff_ref: Optional git diff ref or commit range.
-        include_working_tree: Include staged, unstaged, and untracked files.
-
-    Returns:
-        Sorted list of POSIX paths relative to `repo_root`.
-    """
-    root_path = Path(repo_root).resolve()
-    git_prefix = (
-        _run_git(root_path, ["rev-parse", "--show-prefix"]).strip().replace("\\", "/")
-    )
-    if git_prefix and not git_prefix.endswith("/"):
-        git_prefix += "/"
-
-    changed: list[str] = []
-    seen: set[str] = set()
-
-    def _add_many(items: Iterable[str]) -> None:
-        for item in items:
-            if item not in seen:
-                seen.add(item)
-                changed.append(item)
-
-    if diff_ref:
-        if ".." in diff_ref or include_working_tree:
-            out = _run_git(root_path, ["diff", "--name-status", diff_ref])
-            _add_many(_parse_name_status(out, git_prefix))
-        else:
-            out = _run_git(root_path, ["diff", "--name-status", diff_ref, "HEAD"])
-            _add_many(_parse_name_status(out, git_prefix))
-    elif include_working_tree:
-        staged = _run_git(root_path, ["diff", "--cached", "--name-status"])
-        _add_many(_parse_name_status(staged, git_prefix))
-        unstaged = _run_git(root_path, ["diff", "--name-status"])
-        _add_many(_parse_name_status(unstaged, git_prefix))
-
-    if include_working_tree and (not diff_ref or ".." not in diff_ref):
-        untracked = _run_git(root_path, ["ls-files", "--others", "--exclude-standard"])
-        for line in untracked.splitlines():
-            norm = line.strip().replace("\\", "/")
-            if not norm:
-                continue
-            if git_prefix and norm.startswith(git_prefix):
-                norm = norm[len(git_prefix) :]
-            if norm and norm not in seen:
-                seen.add(norm)
-                changed.append(norm)
-
-    return sorted(changed)
 
 
 def _normalize_changed_paths(repo_root: Path, paths: Iterable[str]) -> list[str]:
@@ -389,8 +129,6 @@ def _find_deleted_module_dependents(
         except ValueError:
             continue
         parts = list(rel.parts)
-        if not parts:
-            continue
         mod_parts = (
             parts[:-1]
             if parts[-1] == "__init__.py"
@@ -404,20 +142,42 @@ def _find_deleted_module_dependents(
 
     for rel_path, mod in graph.index.modules.items():
         for imp in mod.imports:
-            if imp.module and imp.module in deleted_mod_names:
+            if not imp.module:
+                continue
+            if imp.module in deleted_mod_names or any(
+                f"{imp.module}.{orig}" in deleted_mod_names for orig in imp.names
+            ):
                 seeds.append(rel_path)
                 break
-            if imp.module:
-                for orig in imp.names:
-                    if f"{imp.module}.{orig}" in deleted_mod_names:
-                        seeds.append(rel_path)
-                        break
     return seeds
+
+
+def build_dependency_graph(
+    repo_root: str | Path,
+    *,
+    source_parser: ISourceParser,
+    include_type_checking: bool = False,
+) -> DependencyGraph:
+    """Parse a repository via `source_parser` and build its dependency graph.
+
+    Args:
+        repo_root: Path to the Python repository root.
+        source_parser: Source parser adapter implementing `ISourceParser`.
+        include_type_checking: Include imports inside `if TYPE_CHECKING:`.
+
+    Returns:
+        Populated `DependencyGraph` for `repo_root`.
+    """
+    root_path = Path(repo_root).resolve()
+    index = source_parser.parse_project(root_path)
+    return build_graph(index, include_type_checking=include_type_checking)
 
 
 def select_affected_tests(
     repo_root: str | Path,
     *,
+    source_parser: ISourceParser,
+    git_diff_reader: IGitDiffReader,
     diff_ref: str | None = None,
     changed_files: Iterable[str] | None = None,
     include_working_tree: bool = True,
@@ -433,6 +193,8 @@ def select_affected_tests(
 
     Args:
         repo_root: Path to the Python repository root.
+        source_parser: Source parser adapter implementing `ISourceParser`.
+        git_diff_reader: Git diff reader adapter implementing `IGitDiffReader`.
         diff_ref: Optional git diff ref or commit range.
         changed_files: Optional explicit changed paths bypassing git.
         include_working_tree: Include staged, unstaged, and untracked files.
@@ -450,10 +212,12 @@ def select_affected_tests(
     root_path = Path(repo_root).resolve()
 
     if graph is None:
-        index = parse_project(root_path)
-        graph = build_graph(index, include_type_checking=include_type_checking)
-    else:
-        index = graph.index
+        graph = build_dependency_graph(
+            root_path,
+            source_parser=source_parser,
+            include_type_checking=include_type_checking,
+        )
+    index = graph.index
 
     select_start = time.perf_counter()
 
@@ -470,13 +234,12 @@ def select_affected_tests(
     all_test_files = list(graph.all_test_files)
     all_test_items = list(graph.all_test_items)
 
-    # Resolve changed files.
     git_error: str | None = None
     if changed_files is not None:
         resolved_changed = _normalize_changed_paths(root_path, changed_files)
     else:
         try:
-            resolved_changed = get_changed_files(
+            resolved_changed = git_diff_reader.get_changed_files(
                 root_path,
                 diff_ref=diff_ref,
                 include_working_tree=include_working_tree,
@@ -494,7 +257,6 @@ def select_affected_tests(
             f"Dynamic import in {dyn.file}:{dyn.lineno} ({dyn.kind}: {dyn.snippet})"
         )
 
-    # Check fail-open triggers.
     fallback_reason = git_error or _check_fail_open(
         resolved_changed, graph, effective_config
     )
@@ -518,7 +280,6 @@ def select_affected_tests(
             graph=graph,
         )
 
-    # Build BFS seeds from changed files, including deleted module dependents.
     seeds: list[str] = []
     for rel_path in resolved_changed:
         if rel_path in graph.node_kinds:
@@ -569,12 +330,7 @@ def select_affected_tests(
             elif target in seeds:
                 path = []
             else:
-                # For file granularity with an item hit, use that item path.
-                path = []
-                for item_id in graph.test_file_to_items.get(target, ()):
-                    if item_id in parent_map:
-                        path = graph.reconstruct_path(item_id, parent_map)
-                        break
+                path = _first_item_path(graph, target, parent_map)
             explanations[target] = path
             formatted_explanations[target] = graph.format_path(path, target=target)
 
@@ -597,4 +353,98 @@ def select_affected_tests(
         parse_time_ms=index.parse_time_ms,
         select_time_ms=select_ms,
         graph=graph,
+    )
+
+
+def _first_item_path(
+    graph: DependencyGraph,
+    test_file: str,
+    parent_map: dict[str, Edge],
+) -> list[Edge]:
+    for item_id in graph.test_file_to_items.get(test_file, ()):
+        if item_id in parent_map:
+            return graph.reconstruct_path(item_id, parent_map)
+    return []
+
+
+def explain_test_impact(
+    repo_root: str | Path,
+    target: str,
+    *,
+    source_parser: ISourceParser,
+    git_diff_reader: IGitDiffReader,
+    changed_files: Iterable[str] | None = None,
+    diff_ref: str | None = None,
+    include_working_tree: bool = True,
+    include_type_checking: bool = False,
+    graph: DependencyGraph | None = None,
+) -> ImpactExplanation:
+    """Explain why `target` is or is not impacted by a set of changed files.
+
+    Args:
+        repo_root: Path to the Python repository root.
+        target: Test file path or pytest node ID to explain.
+        source_parser: Source parser adapter implementing `ISourceParser`.
+        git_diff_reader: Git diff reader adapter implementing `IGitDiffReader`.
+        changed_files: Optional explicit changed paths bypassing git.
+        diff_ref: Optional git diff ref or commit range.
+        include_working_tree: Include staged, unstaged, and untracked files.
+        include_type_checking: Include imports inside `if TYPE_CHECKING:`.
+        graph: Optional pre-built `DependencyGraph` to reuse.
+
+    Returns:
+        `ImpactExplanation` detailing whether and why `target` is impacted.
+
+    Raises:
+        TargetNotFoundError: If `target` is not present in the dependency graph.
+        GitDiffError: If `changed_files` is omitted and git diff fails.
+    """
+    root_path = Path(repo_root).resolve()
+    if graph is None:
+        graph = build_dependency_graph(
+            root_path,
+            source_parser=source_parser,
+            include_type_checking=include_type_checking,
+        )
+
+    if target not in graph.node_kinds:
+        raise TargetNotFoundError(
+            f"Target '{target}' was not found in AST dependency graph."
+        )
+
+    if changed_files is None and diff_ref is None:
+        upstream = {
+            src: (graph.format_path(edges, target=target), tuple(edges))
+            for src, edges in graph.upstream_dependencies(target).items()
+        }
+        return ImpactExplanation(
+            repo_root=str(graph.index.root),
+            target=target,
+            upstream=upstream,
+        )
+
+    if changed_files is not None:
+        resolved_changed = _normalize_changed_paths(root_path, changed_files)
+    else:
+        resolved_changed = git_diff_reader.get_changed_files(
+            root_path,
+            diff_ref=diff_ref,
+            include_working_tree=include_working_tree,
+        )
+
+    directly_changed = target in resolved_changed
+    path = graph.explain(target, resolved_changed)
+    impacted = directly_changed or bool(path)
+    summary = (
+        graph.format_path(path, target=target)
+        if impacted
+        else f"{target} is not impacted by the changed files"
+    )
+    return ImpactExplanation(
+        repo_root=str(graph.index.root),
+        target=target,
+        changed_files=tuple(resolved_changed),
+        impacted=impacted,
+        summary=summary,
+        path=tuple(path),
     )

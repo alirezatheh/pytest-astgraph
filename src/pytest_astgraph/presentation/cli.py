@@ -4,19 +4,19 @@ import json
 import sys
 from collections.abc import Sequence
 from enum import Enum
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import typer
 
-from pytest_astgraph.graph import build_graph
-from pytest_astgraph.mcp_server import run_stdio_server
-from pytest_astgraph.parser import parse_project
-from pytest_astgraph.selector import (
-    GitDiffError,
-    get_changed_files,
+from pytest_astgraph.application.selector import (
+    build_dependency_graph,
+    explain_test_impact,
     select_affected_tests,
 )
+from pytest_astgraph.domain.models import GitDiffError, TargetNotFoundError
+from pytest_astgraph.infrastructure.git_diff import GitDiffReader
+from pytest_astgraph.infrastructure.parser import AstSourceParser
+from pytest_astgraph.presentation.mcp_server import run_stdio_server
 
 
 class Granularity(str, Enum):
@@ -151,6 +151,8 @@ def select_command(
     try:
         result = select_affected_tests(
             repo,
+            source_parser=AstSourceParser(),
+            git_diff_reader=GitDiffReader(),
             diff_ref=diff,
             changed_files=changed_list,
             include_working_tree=not no_working_tree,
@@ -265,71 +267,42 @@ def explain_command(
         include_type_checking: Include `if TYPE_CHECKING:` imports.
         as_json: Emit machine-readable JSON output.
     """
-    root = Path(repo).resolve()
-    index = parse_project(root)
-    graph = build_graph(index, include_type_checking=include_type_checking)
+    source_parser = AstSourceParser()
+    git_diff_reader = GitDiffReader()
+    changed_list = _flatten_changed(changed)
 
-    if target not in graph.node_kinds:
+    try:
+        explanation = explain_test_impact(
+            repo,
+            target,
+            source_parser=source_parser,
+            git_diff_reader=git_diff_reader,
+            changed_files=changed_list,
+            diff_ref=diff,
+            include_working_tree=not no_working_tree,
+            include_type_checking=include_type_checking,
+        )
+    except TargetNotFoundError:
         print(
             f"error: target '{target}' not found in AST dependency graph",
             file=sys.stderr,
         )
         raise typer.Exit(code=1)
+    except GitDiffError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=2)
 
-    changed_list = _flatten_changed(changed)
-    if changed_list is None and diff is not None:
-        try:
-            changed_list = get_changed_files(
-                root,
-                diff_ref=diff,
-                include_working_tree=not no_working_tree,
-            )
-        except GitDiffError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            raise typer.Exit(code=2)
-
-    if changed_list is not None:
-        norm_changed = [p.strip().lstrip("./") for p in changed_list if p.strip()]
-        directly_changed = target in norm_changed
-        path = graph.explain(target, norm_changed)
-        impacted = directly_changed or bool(path)
-        summary = (
-            graph.format_path(path, target=target)
-            if impacted
-            else f"{target} is not impacted by the specified changed files"
-        )
-        if as_json:
-            payload: dict[str, Any] = {
-                "target": target,
-                "changed_files": norm_changed,
-                "impacted": impacted,
-                "summary": summary,
-                "path": [edge.to_dict() for edge in path],
-            }
-            print(json.dumps(payload, indent=2))
-        else:
-            print(summary)
-        return
-
-    upstream = graph.upstream_dependencies(target)
     if as_json:
-        payload = {
-            "target": target,
-            "upstream_count": len(upstream),
-            "upstream": {
-                src: {
-                    "summary": graph.format_path(edges, target=target),
-                    "path": [edge.to_dict() for edge in edges],
-                }
-                for src, edges in upstream.items()
-            },
-        }
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(explanation.to_dict(), indent=2))
         return
 
-    print(f"Upstream dependencies for {target} ({len(upstream)}):")
-    for edges in upstream.values():
-        print(f"  - {graph.format_path(edges, target=target)}")
+    if explanation.upstream is not None:
+        print(f"Upstream dependencies for {target} ({len(explanation.upstream)}):")
+        for summary, _edges in explanation.upstream.values():
+            print(f"  - {summary}")
+        return
+
+    print(explanation.summary)
 
 
 @app.command("graph")
@@ -362,8 +335,11 @@ def graph_command(
         as_json: Override `output_format` and emit JSON.
         include_type_checking: Include `if TYPE_CHECKING:` imports.
     """
-    index = parse_project(repo)
-    graph = build_graph(index, include_type_checking=include_type_checking)
+    graph = build_dependency_graph(
+        repo,
+        source_parser=AstSourceParser(),
+        include_type_checking=include_type_checking,
+    )
     fmt = GraphFormat.JSON if as_json else output_format
     if fmt == GraphFormat.JSON:
         print(json.dumps(graph.to_dict(), indent=2))
@@ -404,8 +380,11 @@ def stats_command(
         include_type_checking: Include `if TYPE_CHECKING:` imports.
         as_json: Emit machine-readable JSON output.
     """
-    index = parse_project(repo)
-    graph = build_graph(index, include_type_checking=include_type_checking)
+    graph = build_dependency_graph(
+        repo,
+        source_parser=AstSourceParser(),
+        include_type_checking=include_type_checking,
+    )
     st = graph.stats()
     if as_json:
         print(json.dumps(st, indent=2))

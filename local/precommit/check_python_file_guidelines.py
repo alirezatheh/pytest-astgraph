@@ -11,8 +11,8 @@ Rules enforced:
   `NOTE: Do not remove this file.`
 * No `from __future__ import annotations`. Write standard type
   annotations directly and quote forward references when needed.
-* Use Typer for CLI tools instead of `argparse` or `click` (pre-commit
-  hook scripts under `local/precommit/` stay stdlib-only and are exempt).
+* Use Typer for CLI tools instead of `argparse` or `click` (scripts under
+  `local/precommit/` and `local/devtools/` stay stdlib-only and are exempt).
 * Use `pathlib` instead of `os.path`.
 * Use `os.getenv` instead of reading from `os.environ`.
 * Use standard third-party aliases (`import pandas as pd`,
@@ -62,7 +62,7 @@ def _is_typer_exempt(path: Path) -> bool:
     """Return True when `path` is exempt from requiring Typer."""
     parts = path.parts
     for index in range(len(parts) - 1):
-        if parts[index] == "local" and parts[index + 1] == "precommit":
+        if parts[index] == "local" and parts[index + 1] in ("precommit", "devtools"):
             return True
     return False
 

@@ -1,193 +1,48 @@
-"""AST analyzer for Python imports, re-exports, and pytest fixtures."""
+"""Infrastructure AST adapter for Python imports, re-exports, and fixtures."""
 
 import ast
 import fnmatch
+import importlib
 import os
 import re
-import sys
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-DEFAULT_EXCLUDE_DIRS: frozenset[str] = frozenset(
-    {
-        ".git",
-        ".hg",
-        ".svn",
-        ".venv",
-        "venv",
-        "env",
-        ".env",
-        ".tox",
-        ".nox",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        "__pycache__",
-        "node_modules",
-        "build",
-        "dist",
-        ".eggs",
-        ".bench_repos",
-        "site-packages",
-    }
+from pytest_astgraph.application.interfaces import ISourceParser
+from pytest_astgraph.domain.models import (
+    DEFAULT_EXCLUDE_DIRS,
+    DEFAULT_TEST_PATTERNS,
+    DynamicImportRef,
+    FixtureDef,
+    ImportRef,
+    ModuleInfo,
+    PatchRef,
+    ProjectIndex,
+    TestItemDef,
 )
-
-DEFAULT_TEST_PATTERNS: tuple[str, ...] = ("test_*.py", "*_test.py")
-
-BUILTIN_PYTEST_FIXTURES: frozenset[str] = frozenset(
-    {
-        "cache",
-        "capfd",
-        "capfdbinary",
-        "caplog",
-        "capsys",
-        "capsysbinary",
-        "doctest_namespace",
-        "monkeypatch",
-        "pytestconfig",
-        "pytester",
-        "record_property",
-        "record_testsuite_property",
-        "record_xml_attribute",
-        "recwarn",
-        "request",
-        "subtests",
-        "testdir",
-        "tmp_path",
-        "tmp_path_factory",
-        "tmpdir",
-        "tmpdir_factory",
-    }
-)
-
-
-@dataclass(frozen=True)
-class ImportRef:
-    """A single Python import statement or imported binding."""
-
-    module: str | None
-    names: tuple[str, ...]
-    aliases: tuple[tuple[str, str], ...]
-    level: int
-    lineno: int
-    in_type_checking: bool
-    is_from: bool
-    scope: str = "module"
-
-
-@dataclass(frozen=True)
-class DynamicImportRef:
-    """A dynamic import call such as importlib.import_module or __import__."""
-
-    file: str
-    lineno: int
-    kind: str
-    literal_target: str | None
-    snippet: str
-
-
-@dataclass(frozen=True)
-class PatchRef:
-    """A string-literal monkeypatch/mock.patch target reference."""
-
-    target: str
-    lineno: int
-    scope: str
-
-
-@dataclass(frozen=True)
-class FixtureDef:
-    """A pytest fixture definition discovered via AST."""
-
-    file: str
-    name: str
-    func_name: str
-    class_name: str | None
-    lineno: int
-    scope: str
-    autouse: bool
-    params: tuple[str, ...]
-    used_names: frozenset[str]
-    used_attrs: dict[str, frozenset[str]]
-    local_imports: tuple[ImportRef, ...]
-    patch_targets: tuple[PatchRef, ...]
-    has_dynamic_getfixturevalue: bool = False
-
-
-@dataclass(frozen=True)
-class TestItemDef:
-    """A pytest test function or method discovered via AST."""
-
-    file: str
-    nodeid: str
-    name: str
-    class_name: str | None
-    lineno: int
-    requested_fixtures: tuple[str, ...]
-    usefixtures: tuple[str, ...]
-    parametrized_args: frozenset[str]
-    used_names: frozenset[str]
-    used_attrs: dict[str, frozenset[str]]
-    local_imports: tuple[ImportRef, ...]
-    patch_targets: tuple[PatchRef, ...]
-    has_dynamic_getfixturevalue: bool = False
-
-
-@dataclass
-class ModuleInfo:
-    """AST metadata for a single source, conftest, or test file."""
-
-    rel_path: str
-    module_names: tuple[str, ...]
-    is_package_init: bool
-    is_conftest: bool
-    is_test_file: bool
-    imports: tuple[ImportRef, ...] = ()
-    dynamic_imports: tuple[DynamicImportRef, ...] = ()
-    patch_targets: tuple[PatchRef, ...] = ()
-    defined_names: frozenset[str] = field(default_factory=frozenset)
-    all_exports: tuple[str, ...] | None = None
-    reexport_bindings: dict[str, ImportRef] = field(default_factory=dict)
-    module_level_used_names: frozenset[str] = field(default_factory=frozenset)
-    module_level_used_attrs: dict[str, frozenset[str]] = field(default_factory=dict)
-    bare_name_uses: frozenset[str] = field(default_factory=frozenset)
-    all_used_attrs: dict[str, frozenset[str]] = field(default_factory=dict)
-    helper_deps: dict[str, frozenset[str]] = field(default_factory=dict)
-    helper_attrs: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)
-    fixtures: tuple[FixtureDef, ...] = ()
-    test_items: tuple[TestItemDef, ...] = ()
-    pytest_plugins: tuple[str, ...] = ()
-    pytest_hooks: tuple[str, ...] = ()
-    module_usefixtures: tuple[str, ...] = ()
-    module_parametrize_non_indirect: frozenset[str] = field(default_factory=frozenset)
-    module_parametrize_indirect: frozenset[str] = field(default_factory=frozenset)
-    parse_error: str | None = None
-
-    @property
-    def primary_module(self) -> str | None:
-        """Return the highest-priority dotted module name, if any."""
-        return self.module_names[0] if self.module_names else None
-
-
-@dataclass
-class ProjectIndex:
-    """Parsed AST index of a Python repository."""
-
-    root: Path
-    source_roots: tuple[Path, ...]
-    modules: dict[str, ModuleInfo]
-    module_to_file: dict[str, str]
-    package_dirs: dict[str, str]
-    test_files: tuple[str, ...]
-    conftest_files: tuple[str, ...]
-    parse_time_ms: float
-    pyproject_config: dict[str, Any] = field(default_factory=dict)
 
 
 def _to_posix(path: Path) -> str:
     return path.as_posix()
+
+
+def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
+    current: Any = mapping
+    for key in keys:
+        if not isinstance(current, dict):
+            return {}
+        current = current.get(key)
+    return current if isinstance(current, dict) else {}
+
+
+def _string_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [entry for entry in value if isinstance(entry, str)]
+    return []
 
 
 def _parse_toml_fallback(text: str) -> dict[str, Any]:
@@ -209,23 +64,37 @@ def _parse_toml_fallback(text: str) -> dict[str, Any]:
             current_section = target
             continue
         kv_match = re.match(r"^([A-Za-z0-9_-]+)\s*=\s*(.+)$", stripped)
-        if kv_match:
-            key = kv_match.group(1)
-            val_str = kv_match.group(2).strip()
-            if val_str.startswith("[") and val_str.endswith("]"):
-                items = re.findall(r'"([^"]*)"|\'([^\']*)\'', val_str)
-                current_section[key] = [a or b for a, b in items]
-            elif (val_str.startswith('"') and val_str.endswith('"')) or (
-                val_str.startswith("'") and val_str.endswith("'")
-            ):
-                current_section[key] = val_str[1:-1]
-            elif val_str in ("true", "false"):
-                current_section[key] = val_str == "true"
+        if not kv_match:
+            continue
+        key = kv_match.group(1)
+        val_str = kv_match.group(2).strip()
+        if val_str.startswith("[") and val_str.endswith("]"):
+            items = re.findall(r'"([^"]*)"|\'([^\']*)\'', val_str)
+            current_section[key] = [a or b for a, b in items]
+        elif (val_str.startswith('"') and val_str.endswith('"')) or (
+            val_str.startswith("'") and val_str.endswith("'")
+        ):
+            current_section[key] = val_str[1:-1]
+        elif val_str in ("true", "false"):
+            current_section[key] = val_str == "true"
     return result
 
 
+def _resolve_toml_loader(
+    module_names: tuple[str, ...] = ("tomllib", "tomli"),
+) -> Callable[[str], Any]:
+    """Return a TOML `loads` callable from stdlib, `tomli`, or fallback."""
+    for mod_name in module_names:
+        try:
+            mod = importlib.import_module(mod_name)
+        except ModuleNotFoundError:
+            continue
+        return cast(Callable[[str], Any], mod.loads)
+    return _parse_toml_fallback
+
+
 def _load_pyproject(root: Path) -> dict[str, Any]:
-    """Load `pyproject.toml` via `tomllib` (3.11+) or fallback parser."""
+    """Load `pyproject.toml` via `tomllib` (3.11+), `tomli`, or fallback."""
     pyproject_path = root / "pyproject.toml"
     if not pyproject_path.is_file():
         return {}
@@ -234,22 +103,12 @@ def _load_pyproject(root: Path) -> dict[str, Any]:
     except OSError:
         return {}
 
-    if sys.version_info >= (3, 11):
-        import tomllib
-
-        try:
-            data = tomllib.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
+    loader = _resolve_toml_loader()
     try:
-        import tomli  # type: ignore[import-not-found]
-
-        data = tomli.loads(raw_bytes.decode("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (ImportError, UnicodeDecodeError, ValueError):
-        return _parse_toml_fallback(raw_bytes.decode("utf-8", errors="replace"))
+        data = loader(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return cast(dict[str, Any], data)
 
 
 def _is_excluded_dir(name: str, exclude_dirs: frozenset[str]) -> bool:
@@ -283,44 +142,17 @@ def detect_source_roots(
             candidates.append(resolved)
 
     # 1. Explicit pyproject.toml declarations first (highest priority)
-    tool = pyproject.get("tool", {})
-    if isinstance(tool, dict):
-        # [tool.pytest.ini_options].pythonpath
-        pytest_cfg = tool.get("pytest", {})
-        if isinstance(pytest_cfg, dict):
-            ini_opts = pytest_cfg.get("ini_options", {})
-            if isinstance(ini_opts, dict):
-                pypath = ini_opts.get("pythonpath", [])
-                if isinstance(pypath, str):
-                    pypath = [pypath]
-                if isinstance(pypath, list):
-                    for entry in pypath:
-                        if isinstance(entry, str):
-                            _add(root / entry)
+    ini_opts = _nested_dict(pyproject, "tool", "pytest", "ini_options")
+    for entry in _string_list(ini_opts.get("pythonpath")):
+        _add(root / entry)
 
-        # [tool.setuptools.packages.find].where
-        setuptools_cfg = tool.get("setuptools", {})
-        if isinstance(setuptools_cfg, dict):
-            pkgs_cfg = setuptools_cfg.get("packages", {})
-            if isinstance(pkgs_cfg, dict):
-                find_cfg = pkgs_cfg.get("find", {})
-                if isinstance(find_cfg, dict):
-                    where = find_cfg.get("where", [])
-                    if isinstance(where, str):
-                        where = [where]
-                    if isinstance(where, list):
-                        for entry in where:
-                            if isinstance(entry, str):
-                                _add(root / entry)
+    find_cfg = _nested_dict(pyproject, "tool", "setuptools", "packages", "find")
+    for entry in _string_list(find_cfg.get("where")):
+        _add(root / entry)
 
-        # [tool.astgraph].source_roots
-        astgraph_cfg = tool.get("astgraph", {})
-        if isinstance(astgraph_cfg, dict):
-            extra_roots = astgraph_cfg.get("source_roots", [])
-            if isinstance(extra_roots, list):
-                for entry in extra_roots:
-                    if isinstance(entry, str):
-                        _add(root / entry)
+    astgraph_cfg = _nested_dict(pyproject, "tool", "astgraph")
+    for entry in _string_list(astgraph_cfg.get("source_roots")):
+        _add(root / entry)
 
     # 2. Standard src/ layout
     src_dir = root / "src"
@@ -355,21 +187,16 @@ def detect_source_roots(
 
 
 def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
-    tool = pyproject.get("tool", {})
-    if isinstance(tool, dict):
-        pytest_cfg = tool.get("pytest", {})
-        if isinstance(pytest_cfg, dict):
-            ini_opts = pytest_cfg.get("ini_options", {})
-            if isinstance(ini_opts, dict):
-                pf = ini_opts.get("python_files")
-                if isinstance(pf, str):
-                    patterns = tuple(p.strip() for p in pf.split() if p.strip())
-                    if patterns:
-                        return patterns
-                elif isinstance(pf, list):
-                    patterns = tuple(str(p).strip() for p in pf if str(p).strip())
-                    if patterns:
-                        return patterns
+    ini_opts = _nested_dict(pyproject, "tool", "pytest", "ini_options")
+    pf = ini_opts.get("python_files")
+    if isinstance(pf, str):
+        patterns = tuple(p.strip() for p in pf.split() if p.strip())
+        if patterns:
+            return patterns
+    elif isinstance(pf, list):
+        patterns = tuple(str(p).strip() for p in pf if str(p).strip())
+        if patterns:
+            return patterns
     return DEFAULT_TEST_PATTERNS
 
 
@@ -382,15 +209,12 @@ def _compute_module_names(
 ) -> tuple[str, ...]:
     """Compute dotted module names for `file_path` across `source_roots`."""
     names: list[str] = []
-    seen: set[str] = set()
     for sroot in source_roots:
         try:
             rel = file_path.relative_to(sroot)
         except ValueError:
             continue
         parts = list(rel.parts)
-        if not parts:
-            continue
         if parts[-1] == "__init__.py":
             mod_parts = parts[:-1]
         else:
@@ -399,11 +223,8 @@ def _compute_module_names(
             continue
         if not all(part.isidentifier() for part in mod_parts):
             continue
-        dotted = ".".join(mod_parts)
-        if dotted not in seen:
-            seen.add(dotted)
-            names.append(dotted)
-    return tuple(names)
+        names.append(".".join(mod_parts))
+    return tuple(dict.fromkeys(names))
 
 
 def _is_type_checking_test(test: ast.expr) -> bool:
@@ -422,11 +243,11 @@ def _extract_string_literals(node: ast.expr) -> list[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        out: list[str] = []
-        for elt in node.elts:
-            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                out.append(elt.value)
-        return out
+        return [
+            elt.value
+            for elt in node.elts
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+        ]
     return []
 
 
@@ -449,11 +270,13 @@ def _parse_parametrize_args(call: ast.Call) -> tuple[set[str], set[str]]:
             part.strip() for part in argnames_node.value.split(",") if part.strip()
         ]
     elif isinstance(argnames_node, (ast.List, ast.Tuple)):
-        for elt in argnames_node.elts:
-            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                stripped = elt.value.strip()
-                if stripped:
-                    names.append(stripped)
+        names = [
+            stripped
+            for elt in argnames_node.elts
+            if isinstance(elt, ast.Constant)
+            and isinstance(elt.value, str)
+            and (stripped := elt.value.strip())
+        ]
 
     indirect_node: ast.expr | None = None
     for kw in call.keywords:
@@ -489,10 +312,8 @@ def _is_mark_call(
     if not isinstance(func, ast.Attribute) or func.attr != mark_name:
         return None
     val = func.value
-    # mark.<mark_name>(...)
     if isinstance(val, ast.Name) and val.id in mark_aliases:
         return node
-    # pytest.mark.<mark_name>(...)
     if (
         isinstance(val, ast.Attribute)
         and val.attr == "mark"
@@ -586,7 +407,6 @@ class _UsageCollector(ast.NodeVisitor):
         self.has_dynamic_getfixturevalue: bool = False
         self.local_imports: list[ImportRef] = []
         self._in_type_checking: bool = False
-        self._skip_attr_base_ids: set[int] = set()
 
     def visit_If(self, node: ast.If) -> None:
         """Track `TYPE_CHECKING` blocks while visiting `if` statements."""
@@ -651,7 +471,6 @@ class _UsageCollector(ast.NodeVisitor):
             root_name = node.value.id
             self.used_names.add(root_name)
             self.used_attrs.setdefault(root_name, set()).add(node.attr)
-            self._skip_attr_base_ids.add(id(node.value))
             return
         self.generic_visit(node)
 
@@ -659,8 +478,7 @@ class _UsageCollector(ast.NodeVisitor):
         """Record loaded identifier names and bare symbol references."""
         if isinstance(node.ctx, ast.Load):
             self.used_names.add(node.id)
-            if id(node) not in self._skip_attr_base_ids:
-                self.bare_name_uses.add(node.id)
+            self.bare_name_uses.add(node.id)
 
     def visit_Call(self, node: ast.Call) -> None:
         """Inspect calls for fixture lookups, dynamic imports, and patches."""
@@ -698,7 +516,6 @@ class _UsageCollector(ast.NodeVisitor):
                 and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str)
             ):
-                # Only treat as absolute literal if non-relative.
                 if not node.args[0].value.startswith("."):
                     literal = node.args[0].value
             elif not node.args:
@@ -788,7 +605,6 @@ class _UsageCollector(ast.NodeVisitor):
                 target_node.value, str
             ):
                 target_str = target_node.value
-                # Only dotted module-like paths (not single attribute names)
                 if "." in target_str and all(
                     p.isidentifier() for p in target_str.split(".")
                 ):
@@ -850,56 +666,19 @@ def _collect_top_level_imports(
                 )
             )
         elif isinstance(stmt, ast.If):
-            if _is_type_checking_test(stmt.test):
-                found.extend(
-                    _collect_top_level_imports(stmt.body, in_type_checking=True)
-                )
-                found.extend(
-                    _collect_top_level_imports(
-                        stmt.orelse, in_type_checking=in_type_checking
-                    )
-                )
-            else:
-                found.extend(
-                    _collect_top_level_imports(
-                        stmt.body, in_type_checking=in_type_checking
-                    )
-                )
-                found.extend(
-                    _collect_top_level_imports(
-                        stmt.orelse, in_type_checking=in_type_checking
-                    )
-                )
+            body_tc = True if _is_type_checking_test(stmt.test) else in_type_checking
+            found.extend(_collect_top_level_imports(stmt.body, body_tc))
+            found.extend(_collect_top_level_imports(stmt.orelse, in_type_checking))
         elif isinstance(stmt, ast.Try):
-            found.extend(
-                _collect_top_level_imports(stmt.body, in_type_checking=in_type_checking)
-            )
+            found.extend(_collect_top_level_imports(stmt.body, in_type_checking))
             for handler in stmt.handlers:
-                found.extend(
-                    _collect_top_level_imports(
-                        handler.body, in_type_checking=in_type_checking
-                    )
-                )
-            found.extend(
-                _collect_top_level_imports(
-                    stmt.orelse, in_type_checking=in_type_checking
-                )
-            )
-            found.extend(
-                _collect_top_level_imports(
-                    stmt.finalbody, in_type_checking=in_type_checking
-                )
-            )
+                found.extend(_collect_top_level_imports(handler.body, in_type_checking))
+            found.extend(_collect_top_level_imports(stmt.orelse, in_type_checking))
+            found.extend(_collect_top_level_imports(stmt.finalbody, in_type_checking))
         elif isinstance(stmt, (ast.With, ast.AsyncWith, ast.For, ast.AsyncFor)):
-            found.extend(
-                _collect_top_level_imports(stmt.body, in_type_checking=in_type_checking)
-            )
+            found.extend(_collect_top_level_imports(stmt.body, in_type_checking))
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
-                found.extend(
-                    _collect_top_level_imports(
-                        stmt.orelse, in_type_checking=in_type_checking
-                    )
-                )
+                found.extend(_collect_top_level_imports(stmt.orelse, in_type_checking))
     return found
 
 
@@ -941,7 +720,6 @@ def _parse_single_module(
 
     top_imports = _collect_top_level_imports(tree.body)
 
-    # Identify aliases for pytest, fixture, mark, importlib, pkgutil
     pytest_aliases: set[str] = {"pytest", "pytest_asyncio"}
     fixture_aliases: set[str] = set()
     mark_aliases: set[str] = set()
@@ -953,7 +731,7 @@ def _parse_single_module(
     for imp in top_imports:
         if imp.in_type_checking:
             continue
-        if not imp.is_from and imp.module:
+        if not imp.is_from:
             for orig, local in imp.aliases:
                 if orig in ("pytest", "pytest_asyncio"):
                     pytest_aliases.add(local)
@@ -962,7 +740,7 @@ def _parse_single_module(
                 elif orig == "pkgutil":
                     pkgutil_aliases.add(local)
                 reexport_bindings[local] = imp
-        elif imp.is_from:
+        else:
             mod = imp.module or ""
             for orig, local in imp.aliases:
                 if mod in ("pytest", "_pytest.fixtures", "pytest_asyncio"):
@@ -992,7 +770,6 @@ def _parse_single_module(
     module_param_non_ind: set[str] = set()
     module_param_ind: set[str] = set()
 
-    # Pass 1: definitions, __all__, pytest_plugins, pytestmark, and hooks.
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defined_names.add(stmt.name)
@@ -1007,9 +784,7 @@ def _parse_single_module(
                 if isinstance(target, ast.Name):
                     name = target.id
                     defined_names.add(name)
-                    # Alias assignments (`X = Y`) override raw re-exports.
-                    if name in reexport_bindings:
-                        reexport_bindings.pop(name, None)
+                    reexport_bindings.pop(name, None)
                     if name == "__all__":
                         lits = _extract_string_literals(stmt.value)
                         if lits or isinstance(stmt.value, (ast.List, ast.Tuple)):
@@ -1084,7 +859,6 @@ def _parse_single_module(
             col.visit(body_stmt)
         _merge_collector(col)
 
-        # Check fixture decorator
         is_fixture = False
         custom_name: str | None = None
         autouse = False
@@ -1116,7 +890,6 @@ def _parse_single_module(
                 fn_param_non_ind.update(non_ind)
                 fn_param_ind.update(ind)
 
-        # Indirect wins if explicitly marked indirect
         fn_param_non_ind -= fn_param_ind
 
         drop_first = class_name is not None and not _is_staticmethod(fn)
@@ -1175,7 +948,6 @@ def _parse_single_module(
             )
             return
 
-        # Regular helper function or pytest hook
         if class_name is None:
             helper_deps[fn.name] = frozenset(col.used_names)
             helper_attrs[fn.name] = _freeze_attr_map(col.used_attrs)
@@ -1201,7 +973,6 @@ def _parse_single_module(
                 cls_param_non_ind.update(non_ind)
                 cls_param_ind.update(ind)
 
-        # Collect class header (bases, decorators) & non-method body statements
         cls_col = _UsageCollector(
             rel_path=rel_path,
             scope=full_cls_name,
@@ -1219,7 +990,6 @@ def _parse_single_module(
             cls_col.visit(stmt)
         _merge_collector(cls_col)
 
-        # Collect helper method names so test methods inherit class deps.
         all_cls_names: set[str] = set(cls_col.used_names)
         all_cls_attrs: dict[str, set[str]] = {
             k: set(v) for k, v in cls_col.used_attrs.items()
@@ -1259,7 +1029,6 @@ def _parse_single_module(
             for nested in nested_classes:
                 _analyze_class(nested, outer_name=full_cls_name)
         else:
-            # Non-test class (helper, mixin, source): record in helper_deps.
             full_col = _UsageCollector(
                 rel_path=rel_path,
                 scope=full_cls_name,
@@ -1279,7 +1048,6 @@ def _parse_single_module(
                 helper_deps[cls.name] = frozenset(all_cls_names)
                 helper_attrs[cls.name] = _freeze_attr_map(all_cls_attrs)
 
-    # Pass 2: analyze every top-level statement
     for stmt in tree.body:
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             continue
@@ -1300,7 +1068,6 @@ def _parse_single_module(
             and len(stmt.targets) == 1
             and isinstance(stmt.targets[0], ast.Name)
         ):
-            # Track constant assignments in helper_deps (e.g. DATA = make()).
             target_name = stmt.targets[0].id
             col = _UsageCollector(
                 rel_path=rel_path,
@@ -1313,15 +1080,12 @@ def _parse_single_module(
             _merge_collector(col)
             helper_deps[target_name] = frozenset(col.used_names)
             helper_attrs[target_name] = _freeze_attr_map(col.used_attrs)
-            # Top-level pytestmark and calls also impact module level.
             if target_name == "pytestmark" or _contains_call_or_side_effect(stmt.value):
                 module_level_used_names.update(col.used_names)
                 for k, vals in col.used_attrs.items():
                     module_level_used_attrs.setdefault(k, set()).update(vals)
         else:
-            # Top-level expressions, if-blocks, try-blocks, etc.
             if isinstance(stmt, ast.If) and _is_type_checking_test(stmt.test):
-                # Skip TYPE_CHECKING block for runtime module-level usage.
                 continue
             col = _UsageCollector(
                 rel_path=rel_path,
@@ -1415,6 +1179,86 @@ def _freeze_attr_map(
     return {k: frozenset(v) for k, v in merged.items()}
 
 
+class AstSourceParser(ISourceParser):
+    """Filesystem and Python AST implementation of `ISourceParser`."""
+
+    def parse_project(
+        self,
+        root: str | Path,
+        *,
+        exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS,
+    ) -> ProjectIndex:
+        """Implementation of abstract method."""
+        start = time.perf_counter()
+        root_path = Path(root).resolve()
+        pyproject = _load_pyproject(root_path)
+        source_roots = detect_source_roots(
+            root_path, pyproject, exclude_dirs=exclude_dirs
+        )
+        test_patterns = _get_test_file_patterns(pyproject)
+
+        modules: dict[str, ModuleInfo] = {}
+        module_to_file: dict[str, str] = {}
+        package_dirs: dict[str, str] = {}
+        test_files: list[str] = []
+        conftest_files: list[str] = []
+
+        py_files: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(root_path):
+            dirnames[:] = sorted(
+                d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
+            )
+            cur = Path(dirpath)
+            for fname in sorted(filenames):
+                if fname.endswith(".py"):
+                    py_files.append(cur / fname)
+
+            if cur != root_path:
+                for sroot in source_roots:
+                    try:
+                        rel_dir = cur.relative_to(sroot)
+                    except ValueError:
+                        continue
+                    if rel_dir.parts and all(p.isidentifier() for p in rel_dir.parts):
+                        pkg_dotted = ".".join(rel_dir.parts)
+                        package_dirs.setdefault(
+                            pkg_dotted, _to_posix(cur.relative_to(root_path))
+                        )
+
+        for py_file in py_files:
+            rel_path = _to_posix(py_file.relative_to(root_path))
+            mod_names = _compute_module_names(py_file, source_roots)
+            info = _parse_single_module(py_file, rel_path, mod_names, test_patterns)
+            modules[rel_path] = info
+            if info.is_test_file:
+                test_files.append(rel_path)
+            if info.is_conftest:
+                conftest_files.append(rel_path)
+
+            for idx, mname in enumerate(mod_names):
+                if mname not in module_to_file:
+                    module_to_file[mname] = rel_path
+                elif idx == 0:
+                    existing = module_to_file[mname]
+                    if not existing.endswith("__init__.py") and rel_path.endswith(
+                        "__init__.py"
+                    ):
+                        module_to_file[mname] = rel_path
+
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return ProjectIndex(
+            root=root_path,
+            source_roots=source_roots,
+            modules=modules,
+            module_to_file=module_to_file,
+            package_dirs=package_dirs,
+            test_files=tuple(sorted(test_files)),
+            conftest_files=tuple(sorted(conftest_files)),
+            parse_time_ms=elapsed_ms,
+            pyproject_config=pyproject,
+        )
+
+
 def parse_project(
     root: str | Path,
     *,
@@ -1429,73 +1273,4 @@ def parse_project(
     Returns:
         A populated `ProjectIndex` for the repository.
     """
-    start = time.perf_counter()
-    root_path = Path(root).resolve()
-    pyproject = _load_pyproject(root_path)
-    source_roots = detect_source_roots(root_path, pyproject, exclude_dirs=exclude_dirs)
-    test_patterns = _get_test_file_patterns(pyproject)
-
-    modules: dict[str, ModuleInfo] = {}
-    module_to_file: dict[str, str] = {}
-    package_dirs: dict[str, str] = {}
-    test_files: list[str] = []
-    conftest_files: list[str] = []
-
-    py_files: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root_path):
-        dirnames[:] = sorted(
-            d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
-        )
-        cur = Path(dirpath)
-        for fname in sorted(filenames):
-            if fname.endswith(".py"):
-                py_files.append(cur / fname)
-
-        # Register namespace package directories relative to source roots
-        if cur != root_path:
-            for sroot in source_roots:
-                try:
-                    rel_dir = cur.relative_to(sroot)
-                except ValueError:
-                    continue
-                if rel_dir.parts and all(p.isidentifier() for p in rel_dir.parts):
-                    pkg_dotted = ".".join(rel_dir.parts)
-                    package_dirs.setdefault(
-                        pkg_dotted, _to_posix(cur.relative_to(root_path))
-                    )
-
-    for py_file in py_files:
-        rel_path = _to_posix(py_file.relative_to(root_path))
-        mod_names = _compute_module_names(py_file, source_roots)
-        info = _parse_single_module(py_file, rel_path, mod_names, test_patterns)
-        modules[rel_path] = info
-        if info.is_test_file:
-            test_files.append(rel_path)
-        if info.is_conftest:
-            conftest_files.append(rel_path)
-
-        # Map dotted module names -> rel_path; deeper source root wins,
-        # and explicit __init__.py wins over bare namespace directories.
-        for idx, mname in enumerate(mod_names):
-            if mname not in module_to_file:
-                module_to_file[mname] = rel_path
-            elif idx == 0:
-                # Primary module from deeper root overrides flat root.
-                existing = module_to_file[mname]
-                if not existing.endswith("__init__.py") and rel_path.endswith(
-                    "__init__.py"
-                ):
-                    module_to_file[mname] = rel_path
-
-    elapsed_ms = (time.perf_counter() - start) * 1000.0
-    return ProjectIndex(
-        root=root_path,
-        source_roots=source_roots,
-        modules=modules,
-        module_to_file=module_to_file,
-        package_dirs=package_dirs,
-        test_files=tuple(sorted(test_files)),
-        conftest_files=tuple(sorted(conftest_files)),
-        parse_time_ms=elapsed_ms,
-        pyproject_config=pyproject,
-    )
+    return AstSourceParser().parse_project(root, exclude_dirs=exclude_dirs)

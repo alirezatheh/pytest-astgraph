@@ -4,7 +4,7 @@ import io
 import json
 from pathlib import Path
 
-from pytest_astgraph.mcp_server import (
+from pytest_astgraph.presentation.mcp_server import (
     DEFAULT_PROTOCOL_VERSION,
     _jsonrpc_error,
     handle_request,

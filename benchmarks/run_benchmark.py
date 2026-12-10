@@ -14,9 +14,7 @@ from typing import Annotated, Any
 
 import typer
 
-from pytest_astgraph.graph import build_graph
-from pytest_astgraph.parser import parse_project
-from pytest_astgraph.selector import select_affected_tests
+from pytest_astgraph import build_graph, parse_project, select_affected_tests
 
 
 class BenchmarkMode(str, Enum):

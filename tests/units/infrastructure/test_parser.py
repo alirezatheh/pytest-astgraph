@@ -1,13 +1,14 @@
-"""Unit tests for AST parser, config loading, and package exports."""
+"""Unit tests for AST parser, config loading, and `AstSourceParser`."""
 
 from pathlib import Path
 
 import pytest
 
-import pytest_astgraph
-from pytest_astgraph.parser import (
+from pytest_astgraph.infrastructure.parser import (
+    AstSourceParser,
     _load_pyproject,
     _parse_toml_fallback,
+    _resolve_toml_loader,
     parse_project,
 )
 
@@ -19,24 +20,20 @@ def _write(root: Path, rel: str, content: str) -> Path:
     return path
 
 
-def test_package_lazy_exports_and_missing_attribute() -> None:
-    """Lazy top-level exports resolve symbols and reject unknown names."""
-    assert pytest_astgraph.parse_project is parse_project
-    assert callable(pytest_astgraph.build_graph)
-    assert callable(pytest_astgraph.select_affected_tests)
-
-    with pytest.raises(AttributeError, match="has no attribute"):
-        getattr(pytest_astgraph, "nonexistent_symbol_xyz")
-
-
-def test_toml_fallback_and_load_pyproject_edge_cases(tmp_path: Path) -> None:
-    """Fallback TOML parser handles sections, lists, strings, and booleans."""
+def test_toml_fallback_and_load_pyproject_edge_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback TOML parser handles sections, lists, strings, and errors."""
     raw = """
 # Comment line
+ignored_line_without_equals
+tool = "scalar"
 
 [tool.astgraph]
 fail_open = true
 strict = false
+timeout = 30
 single_str = 'hello'
 double_str = "world"
 extra_sentinel_patterns = ["a/*.sql", 'b/*.cfg']
@@ -44,12 +41,14 @@ extra_sentinel_patterns = ["a/*.sql", 'b/*.cfg']
 
     parsed = _parse_toml_fallback(raw)
 
-    cfg = parsed["tool"]["astgraph"]
-    assert cfg["fail_open"] is True
-    assert cfg["strict"] is False
-    assert cfg["single_str"] == "hello"
-    assert cfg["double_str"] == "world"
-    assert cfg["extra_sentinel_patterns"] == ["a/*.sql", "b/*.cfg"]
+    assert parsed["tool"] == "scalar"
+    assert parsed["astgraph"]["fail_open"] is True
+    assert parsed["astgraph"]["strict"] is False
+    assert parsed["astgraph"]["single_str"] == "hello"
+    assert parsed["astgraph"]["double_str"] == "world"
+    assert parsed["astgraph"]["extra_sentinel_patterns"] == ["a/*.sql", "b/*.cfg"]
+
+    assert _resolve_toml_loader(("nonexistent_toml_mod_xyz",)) is _parse_toml_fallback
 
     assert _load_pyproject(tmp_path) == {}
 
@@ -58,6 +57,13 @@ extra_sentinel_patterns = ["a/*.sql", 'b/*.cfg']
     assert _load_pyproject(tmp_path) == {}
 
     bad_toml.write_bytes(b"\xff\xfe\xfd")
+    assert _load_pyproject(tmp_path) == {}
+
+    # Simulate an unreadable pyproject.toml raising OSError on read_bytes.
+    def _raise_os_error(self: Path) -> bytes:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", _raise_os_error)
     assert _load_pyproject(tmp_path) == {}
 
 
@@ -112,7 +118,7 @@ source_roots = ["extra_root"]
         "from billing.tax import compute_tax\ndef test_ok(): assert compute_tax(10)\n",
     )
 
-    index = parse_project(tmp_path)
+    index = AstSourceParser().parse_project(tmp_path)
 
     assert index.module_to_file["cmod"] == "custom_py/cmod.py"
     assert index.module_to_file["wmod"] == "pkg_where/wmod.py"
@@ -480,3 +486,95 @@ def patch_all(monkeypatch):
     ]
     assert "SyntaxError" in (index.modules["pkg/broken.py"].parse_error or "")
     assert index.modules["pkg/bad_bytes.py"].parse_error is not None
+
+
+def test_parser_additional_syntax_and_root_branches(tmp_path: Path) -> None:
+    """Flat subprojects, empty test patterns, and AST edge branches parse."""
+    _write(
+        tmp_path,
+        "pyproject.toml",
+        '[tool.pytest.ini_options]\npython_files = "   "\n',
+    )
+    _write(
+        tmp_path,
+        "packages/flat_sub/pyproject.toml",
+        '[project]\nname = "flat_sub"\n',
+    )
+    _write(tmp_path, "packages/flat_sub/mod.py", "X = 1\n")
+    _write(tmp_path, "src/__init__.py", "ROOT_INIT = 1\n")
+    _write(tmp_path, "src/pkg/__init__.py", "P = 1\n")
+    _write(tmp_path, "pkg.py", "FLAT_AFTER_INIT = 1\n")
+    _write(tmp_path, "src/alpha.py", "A1 = 1\n")
+    _write(
+        tmp_path,
+        "packages/dup_sub/pyproject.toml",
+        '[project]\nname = "dup_sub"\n',
+    )
+    _write(tmp_path, "packages/dup_sub/src/alpha.py", "A2 = 2\n")
+    _write(
+        tmp_path,
+        "tests/test_edge_ast.py",
+        """
+import importlib
+import pytest
+from pytest import raises
+from unittest.mock import patch
+
+A, B = 1, 2
+COUNT = 0
+COUNT += 1
+TYPED_VAL: int = 1
+DYNAMIC_ALL = ["A"]
+__all__ = DYNAMIC_ALL
+
+if True:
+    from pkg import P
+
+class DummyDecorators:
+    @staticmethod
+    def usefixtures(*_args):
+        return lambda fn: fn
+
+other = DummyDecorators()
+
+@pytest.fixture(params=[1, 2])
+def param_fx():
+    return 1
+
+@other.usefixtures("not_pytest")
+@pytest.mark.parametrize(argvalues=[(1,)])
+@pytest.mark.parametrize(DYNAMIC_ALL, [(1,)])
+def test_edge_calls(*, kw_only=TYPED_VAL, kw_no_default):
+    importlib.import_module(package="pkg", name="pkg.sub")
+    patch(new=1)
+    assert raises and kw_only and kw_no_default
+
+class HelperWithAttr:
+    def run(self):
+        return other.usefixtures
+
+class TestWithNestedHelper:
+    class InnerHelper:
+        val = other.usefixtures
+
+    def test_ok(self, param_fx):
+        assert param_fx == 1
+""",
+    )
+
+    index = parse_project(tmp_path)
+
+    assert index.module_to_file["mod"] == "packages/flat_sub/mod.py"
+    assert index.module_to_file["pkg"] == "src/pkg/__init__.py"
+    assert "tests/test_edge_ast.py" in index.test_files
+    assert "HelperWithAttr" in index.modules["tests/test_edge_ast.py"].helper_attrs
+
+    # Empty list python_files also falls back to DEFAULT_TEST_PATTERNS.
+    _write(
+        tmp_path,
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\npython_files = []\n",
+    )
+    index_empty_list = parse_project(tmp_path)
+    assert "tests/test_edge_ast.py" in index_empty_list.test_files
+

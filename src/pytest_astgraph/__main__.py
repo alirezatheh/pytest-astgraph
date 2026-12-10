@@ -2,7 +2,7 @@
 
 import sys
 
-from pytest_astgraph.cli import main
+from pytest_astgraph.presentation.cli import main
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -5,9 +5,13 @@ import sys
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from pytest_astgraph.graph import build_graph
-from pytest_astgraph.parser import parse_project
-from pytest_astgraph.selector import GitDiffError, select_affected_tests
+from pytest_astgraph.application.selector import (
+    explain_test_impact,
+    select_affected_tests,
+)
+from pytest_astgraph.domain.models import GitDiffError, TargetNotFoundError
+from pytest_astgraph.infrastructure.git_diff import GitDiffReader
+from pytest_astgraph.infrastructure.parser import AstSourceParser
 
 SERVER_NAME = "pytest-astgraph"
 SERVER_VERSION = "0.1.0"
@@ -191,6 +195,8 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
     try:
         result = select_affected_tests(
             repo_path,
+            source_parser=AstSourceParser(),
+            git_diff_reader=GitDiffReader(),
             diff_ref=diff_ref,
             changed_files=changed_files,
             include_working_tree=include_working_tree,
@@ -230,31 +236,26 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
         "file" if granularity_raw == "file" else "item"
     )
 
+    source_parser = AstSourceParser()
+    git_diff_reader = GitDiffReader()
+
     if target is not None:
-        index = parse_project(repo_path)
-        graph = build_graph(index)
-        if target not in graph.node_kinds:
+        try:
+            explanation = explain_test_impact(
+                repo_path,
+                target,
+                source_parser=source_parser,
+                git_diff_reader=git_diff_reader,
+                changed_files=changed_files,
+            )
+        except TargetNotFoundError:
             return _tool_error(f"Target '{target}' was not found in repository graph.")
-        norm_changed = [p.strip().lstrip("./") for p in changed_files if p.strip()]
-        directly_changed = target in norm_changed
-        path = graph.explain(target, norm_changed)
-        impacted = directly_changed or bool(path)
-        payload: dict[str, Any] = {
-            "repo_root": str(index.root),
-            "target": target,
-            "changed_files": norm_changed,
-            "impacted": impacted,
-            "summary": (
-                graph.format_path(path, target=target)
-                if impacted
-                else f"{target} is not impacted by the changed files"
-            ),
-            "path": [edge.to_dict() for edge in path],
-        }
-        return _tool_success(payload)
+        return _tool_success(explanation.to_dict())
 
     result = select_affected_tests(
         repo_path,
+        source_parser=source_parser,
+        git_diff_reader=git_diff_reader,
         changed_files=changed_files,
         granularity=granularity,
         explain=True,

@@ -1,4 +1,4 @@
-"""Pytest plugin entry point (`astgraph = "pytest_astgraph.plugin"`)."""
+"""Pytest plugin entry point (`astgraph = "pytest_astgraph.presentation.plugin"`)."""
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 
 if TYPE_CHECKING:
-    from pytest_astgraph.selector import SelectionResult
+    from pytest_astgraph.domain.models import SelectionResult
 
 _PLUGIN_NAME = "_pytest_astgraph_session"
 
@@ -106,7 +106,9 @@ def pytest_configure(config: pytest.Config) -> None:
     if not enabled:
         return
 
-    from pytest_astgraph.selector import select_affected_tests
+    from pytest_astgraph.application.selector import select_affected_tests
+    from pytest_astgraph.infrastructure.git_diff import GitDiffReader
+    from pytest_astgraph.infrastructure.parser import AstSourceParser
 
     changed_list: list[str] | None = None
     if changed_csv is not None:
@@ -124,6 +126,8 @@ def pytest_configure(config: pytest.Config) -> None:
     root_path = Path(str(config.rootpath)).resolve()
     result = select_affected_tests(
         root_path,
+        source_parser=AstSourceParser(),
+        git_diff_reader=GitDiffReader(),
         diff_ref=diff_ref,
         changed_files=changed_list,
         include_working_tree=include_working_tree,

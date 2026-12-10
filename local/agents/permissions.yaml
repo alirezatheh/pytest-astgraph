@@ -32,5 +32,6 @@ shell:
   - astgraph
   - .venv/bin/astgraph
   - .venv/bin/python local/precommit/
+  - .venv/bin/python local/devtools/
 
 read: []
