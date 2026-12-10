@@ -26,7 +26,7 @@
 
 ## Hard Rules
 - **Plain, human commit messages and PR descriptions.** Use an imperative, present-tense summary line with no conventional-commit prefixes (`feat:`, `fix:`, etc.) and no automated attribution trailers. The `git-commit-message-guidelines` pre-commit hook rejects past-tense or third-person openers (`Added...`, `Fixes...`).
-- **Respect Clean Architecture boundaries.** Follow [docs/architecture.md](docs/architecture.md): `domain/` imports only the standard library, `application/` imports only `domain/` and `application/interfaces.py`, `infrastructure/` implements `application/interfaces.py`, and `presentation/` composes adapters. Verified by `tests/units/domain/test_architecture_boundaries.py`.
+- **Respect Clean Architecture boundaries.** Follow [docs/architecture.md](docs/architecture.md): `domain/` imports only the standard library, `application/` imports only `domain/`, stdlib, and `inject`, `infrastructure/` implements `application/interfaces/` and `application/repositories/`, `di.py` wires bindings and registers CQRS handlers, and `presentation/` dispatches via `Mediator`. Verified by `tests/units/domain/test_architecture_boundaries.py`.
 - **No inline comments.** Comments go on their own line above the code, never trailing on the same line (exceptions: `# noqa`, `# nosec`, `# type: ignore`, `# pragma`). Enforced by `no-inline-comments`.
 - **Python file guidelines.** The `python-file-guidelines` hook rejects shebangs, empty `__init__.py` files (use `"""NOTE: Do not remove this file."""` when an empty marker must stay), `from __future__ import annotations`, `argparse`/`click` outside `local/precommit/` and `local/devtools/` (use Typer instead), `os.path` (use `pathlib`), `os.environ` reads (use `os.getenv`), relative imports outside `tests/`, deprecated `typing` generics (`List`/`Dict`/`Set`/`Tuple`/`FrozenSet`/`Type` — use built-ins), and eager formatting in `logging` calls (use lazy `%s`).
 - **No max line length in Markdown.** The `88`/`79` line-length limits apply to Python code, comments, and docstrings only. Never hard-wrap prose lines in Markdown files; keep each paragraph, list item, or blockquote paragraph on a single line. Enforced by `markdown-guidelines`.
@@ -46,9 +46,10 @@
 ## Repo Layout
 ```
 src/pytest_astgraph/
-  domain/              pure models and AST dependency graph algorithms
-  application/         abstract ports (ISourceParser, IGitDiffReader) and use cases
-  infrastructure/      filesystem AST parser and git diff reader adapters
+  di.py                Composition Root wiring inject bindings and Mediator handlers
+  domain/              pure value objects, enums, exceptions, and dependency graph domain service
+  application/         Mediator, CQRS commands/queries, abstract interfaces, and repositories
+  infrastructure/      AST parser & git diff services plus filesystem repositories
   presentation/        Typer CLI, pytest plugin, and MCP JSON-RPC stdio server
 tests/units/           fast isolated unit tests mirroring src/pytest_astgraph/
 tests/integration/     end-to-end tests auto-marked with @pytest.mark.integration

@@ -3,15 +3,18 @@
 import json
 import sys
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, TextIO, cast
 
-from pytest_astgraph.application.selector import (
-    explain_test_impact,
-    select_affected_tests,
+from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.queries.explain_test_impact_query import (
+    ExplainTestImpactQueryRequest,
 )
-from pytest_astgraph.domain.models import GitDiffError, TargetNotFoundError
-from pytest_astgraph.infrastructure.git_diff import GitDiffReader
-from pytest_astgraph.infrastructure.parser import AstSourceParser
+from pytest_astgraph.application.queries.select_affected_tests_query import (
+    SelectAffectedTestsQueryRequest,
+)
+from pytest_astgraph.di import ensure_configured
+from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
+from pytest_astgraph.domain.selection import ImpactExplanation, SelectionResult
 
 SERVER_NAME = "pytest-astgraph"
 SERVER_VERSION = "0.1.0"
@@ -192,17 +195,21 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
         "file" if granularity_raw == "file" else "item"
     )
 
+    ensure_configured()
     try:
-        result = select_affected_tests(
-            repo_path,
-            source_parser=AstSourceParser(),
-            git_diff_reader=GitDiffReader(),
-            diff_ref=diff_ref,
-            changed_files=changed_files,
-            include_working_tree=include_working_tree,
-            granularity=granularity,
-            explain=explain,
-            fail_open=fail_open,
+        result = cast(
+            SelectionResult,
+            Mediator.send(
+                SelectAffectedTestsQueryRequest(
+                    repo_root=repo_path,
+                    diff_ref=diff_ref,
+                    changed_files=changed_files,
+                    include_working_tree=include_working_tree,
+                    granularity=granularity,
+                    explain=explain,
+                    fail_open=fail_open,
+                )
+            ),
         )
     except GitDiffError as exc:
         return _tool_error(str(exc))
@@ -236,30 +243,34 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
         "file" if granularity_raw == "file" else "item"
     )
 
-    source_parser = AstSourceParser()
-    git_diff_reader = GitDiffReader()
-
+    ensure_configured()
     if target is not None:
         try:
-            explanation = explain_test_impact(
-                repo_path,
-                target,
-                source_parser=source_parser,
-                git_diff_reader=git_diff_reader,
-                changed_files=changed_files,
+            explanation = cast(
+                ImpactExplanation,
+                Mediator.send(
+                    ExplainTestImpactQueryRequest(
+                        repo_root=repo_path,
+                        target=target,
+                        changed_files=changed_files,
+                    )
+                ),
             )
         except TargetNotFoundError:
             return _tool_error(f"Target '{target}' was not found in repository graph.")
         return _tool_success(explanation.to_dict())
 
-    result = select_affected_tests(
-        repo_path,
-        source_parser=source_parser,
-        git_diff_reader=git_diff_reader,
-        changed_files=changed_files,
-        granularity=granularity,
-        explain=True,
-        fail_open=True,
+    result = cast(
+        SelectionResult,
+        Mediator.send(
+            SelectAffectedTestsQueryRequest(
+                repo_root=repo_path,
+                changed_files=changed_files,
+                granularity=granularity,
+                explain=True,
+                fail_open=True,
+            )
+        ),
     )
     return _tool_success(result.to_dict(include_explanations=True))
 

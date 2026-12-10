@@ -1,12 +1,12 @@
-"""Pytest plugin entry point (`astgraph = "pytest_astgraph.presentation.plugin"`)."""
+"""Pytest plugin entry point (`pytest_astgraph.presentation.plugin`)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
 if TYPE_CHECKING:
-    from pytest_astgraph.domain.models import SelectionResult
+    from pytest_astgraph.domain.selection import SelectionResult
 
 _PLUGIN_NAME = "_pytest_astgraph_session"
 
@@ -106,9 +106,11 @@ def pytest_configure(config: pytest.Config) -> None:
     if not enabled:
         return
 
-    from pytest_astgraph.application.selector import select_affected_tests
-    from pytest_astgraph.infrastructure.git_diff import GitDiffReader
-    from pytest_astgraph.infrastructure.parser import AstSourceParser
+    from pytest_astgraph.application.mediator import Mediator
+    from pytest_astgraph.application.queries.select_affected_tests_query import (
+        SelectAffectedTestsQueryRequest,
+    )
+    from pytest_astgraph.di import ensure_configured
 
     changed_list: list[str] | None = None
     if changed_csv is not None:
@@ -124,17 +126,21 @@ def pytest_configure(config: pytest.Config) -> None:
     include_working_tree: bool = not bool(config.getoption("astgraph_no_working_tree"))
 
     root_path = Path(str(config.rootpath)).resolve()
-    result = select_affected_tests(
-        root_path,
-        source_parser=AstSourceParser(),
-        git_diff_reader=GitDiffReader(),
-        diff_ref=diff_ref,
-        changed_files=changed_list,
-        include_working_tree=include_working_tree,
-        granularity=granularity,
-        explain=explain,
-        fail_open=fail_open,
-        fail_open_on_dynamic_imports=strict_dynamic if strict_dynamic else None,
+    ensure_configured()
+    result = cast(
+        "SelectionResult",
+        Mediator.send(
+            SelectAffectedTestsQueryRequest(
+                repo_root=root_path,
+                diff_ref=diff_ref,
+                changed_files=changed_list,
+                include_working_tree=include_working_tree,
+                granularity=granularity,
+                explain=explain,
+                fail_open=fail_open,
+                fail_open_on_dynamic_imports=strict_dynamic if strict_dynamic else None,
+            )
+        ),
     )
 
     plugin = _AstGraphSessionPlugin(

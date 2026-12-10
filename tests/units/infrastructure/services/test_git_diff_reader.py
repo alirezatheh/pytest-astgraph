@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-import pytest_astgraph.infrastructure.git_diff as git_diff_module
-from pytest_astgraph.domain.models import GitDiffError
-from pytest_astgraph.infrastructure.git_diff import (
+import pytest_astgraph.infrastructure.services.git_diff_reader as git_diff_module
+from pytest_astgraph.domain.exceptions import GitDiffError
+from pytest_astgraph.infrastructure.services.git_diff_reader import (
     GitDiffReader,
     _parse_name_status,
     get_changed_files,

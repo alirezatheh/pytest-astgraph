@@ -17,7 +17,7 @@ Every behavioral change follows the Red-Green-Refactor cycle:
 `pytest-astgraph` measures both statement and branch coverage (`branch = true` in `pyproject.toml`) and holds the package to **100% line and branch coverage**.
 
 - **CI gate**: CI runs `.venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=100 --enforce-test-budget`.
-- **No `fail_under` in `pyproject.toml`**: `[tool.coverage.report]` intentionally omits `fail_under` so running a single file or subset locally (`pytest tests/units/domain/test_graph.py --cov`) is never blocked by a whole-package threshold.
+- **No `fail_under` in `pyproject.toml`**: `[tool.coverage.report]` intentionally omits `fail_under` so running a single file or subset locally (`pytest tests/units/domain/test_dependency_graph_domain_service.py --cov`) is never blocked by a whole-package threshold.
 - **Branch diff gate**: Run `local/devtools/diff_coverage.py` after a targeted or full `--cov` run to verify that every line and branch touched on the current branch is fully covered:
   ```bash
   .venv/bin/pytest --cov
@@ -54,22 +54,29 @@ Tests under `tests/integration/` are automatically marked with `@pytest.mark.int
 `tests/units/` and `tests/integration/` mirror `src/pytest_astgraph/` down the directory tree:
 
 ```text
-src/pytest_astgraph/                     tests/units/                            tests/integration/
-├── __init__.py                          ├── test_package.py                     │
-├── __main__.py                          │                                       │
-├── domain/                              ├── domain/                             │
-│   ├── models.py                        │   ├── test_architecture_boundaries.py │
-│   └── graph.py                         │   └── test_graph.py                   │
-├── application/                         ├── application/                        ├── application/
-│   ├── interfaces.py                    │   └── test_selector.py                │   └── test_selector.py
-│   └── selector.py                      │                                       │
-├── infrastructure/                      ├── infrastructure/                     ├── infrastructure/
-│   ├── parser.py                        │   ├── test_git_diff.py                │   └── test_git_diff.py
-│   └── git_diff.py                      │   └── test_parser.py                  │
-└── presentation/                        └── presentation/                       └── presentation/
-    ├── cli.py                               ├── test_cli.py                         ├── test_cli.py
-    ├── plugin.py                            ├── test_mcp_server.py                  ├── test_mcp_server.py
-    └── mcp_server.py                        └── test_plugin.py                      └── test_plugin.py
+src/pytest_astgraph/                        tests/units/                                tests/integration/
+├── __init__.py                             ├── test_package.py                         │
+├── __main__.py                             ├── test_di.py                              │
+├── di.py                                   │                                           │
+├── domain/                                 ├── domain/                                 │
+│   ├── enums.py                            │   ├── test_architecture_boundaries.py     │
+│   ├── exceptions.py                       │   ├── test_dependency_graph_domain_service.py
+│   ├── module.py                           │   └── test_selection.py                   │
+│   ├── selection.py                        │                                           │
+│   └── dependency_graph_domain_service.py  │                                           │
+├── application/                            ├── application/                            ├── application/
+│   ├── mediator.py                         │   ├── test_mediator.py                    │   └── queries/
+│   ├── commands/                           │   ├── commands/                           │       └── test_select_affected_tests_query.py
+│   ├── queries/                            │   ├── queries/                            │
+│   ├── interfaces/                         │   ├── interfaces/                         │
+│   └── repositories/                       │   └── repositories/                       │
+├── infrastructure/                         ├── infrastructure/                         ├── infrastructure/
+│   ├── services/                           │   ├── services/                           │   └── services/
+│   └── repositories/                       │   └── repositories/                       │       └── test_git_diff_reader.py
+└── presentation/                           └── presentation/                           └── presentation/
+    ├── cli.py                                  ├── test_cli.py                             ├── test_cli.py
+    ├── plugin.py                               └── test_mcp_server.py                      ├── test_mcp_server.py
+    └── mcp_server.py                                                                       └── test_plugin.py
 ```
 
 Placement is enforced by `.venv/bin/python local/precommit/check_test_layout.py` and the `test-layout` pre-commit hook.
@@ -102,7 +109,7 @@ Placement is enforced by `.venv/bin/python local/precommit/check_test_layout.py`
 CI executes this script to ensure the report stays healthy. Use the top-20 table as an advisory signal to spot functions that should be decomposed before they accumulate fragile branches.
 
 ### Advisory Mutation Testing
-100% coverage confirms that every line and branch executed, not that assertions would catch subtle logic mutations (flipped comparisons, off-by-one slices, swapped defaults). For high-impact changes in `domain/graph.py`, `infrastructure/parser.py`, or `application/selector.py`, run mutation testing (for example with `mutmut`) locally as an advisory check and strengthen any assertion that allows a realistic mutant to survive.
+100% coverage confirms that every line and branch executed, not that assertions would catch subtle logic mutations (flipped comparisons, off-by-one slices, swapped defaults). For high-impact changes in `domain/dependency_graph_domain_service.py`, `infrastructure/services/ast_source_parser.py`, or `application/queries/select_affected_tests_query.py`, run mutation testing (for example with `mutmut`) locally as an advisory check and strengthen any assertion that allows a realistic mutant to survive.
 
 ---
 

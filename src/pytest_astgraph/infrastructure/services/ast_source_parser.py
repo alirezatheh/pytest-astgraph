@@ -1,31 +1,23 @@
-"""Infrastructure AST adapter for Python imports, re-exports, and fixtures."""
+"""Infrastructure AST service for Python imports, re-exports, and fixtures."""
 
 import ast
 import fnmatch
 import importlib
-import os
 import re
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from pytest_astgraph.application.interfaces import ISourceParser
-from pytest_astgraph.domain.models import (
-    DEFAULT_EXCLUDE_DIRS,
+from pytest_astgraph.application.interfaces.source_parser import ISourceParser
+from pytest_astgraph.domain.module import (
     DEFAULT_TEST_PATTERNS,
     DynamicImportRef,
     FixtureDef,
     ImportRef,
     ModuleInfo,
     PatchRef,
-    ProjectIndex,
     TestItemDef,
 )
-
-
-def _to_posix(path: Path) -> str:
-    return path.as_posix()
 
 
 def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -35,14 +27,6 @@ def _nested_dict(mapping: dict[str, Any], *keys: str) -> dict[str, Any]:
             return {}
         current = current.get(key)
     return current if isinstance(current, dict) else {}
-
-
-def _string_list(value: Any) -> list[str]:
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, list):
-        return [entry for entry in value if isinstance(entry, str)]
-    return []
 
 
 def _parse_toml_fallback(text: str) -> dict[str, Any]:
@@ -111,81 +95,6 @@ def _load_pyproject(root: Path) -> dict[str, Any]:
     return cast(dict[str, Any], data)
 
 
-def _is_excluded_dir(name: str, exclude_dirs: frozenset[str]) -> bool:
-    if name in exclude_dirs:
-        return True
-    return name.endswith(".egg-info")
-
-
-def detect_source_roots(
-    root: Path,
-    pyproject: dict[str, Any],
-    exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS,
-) -> tuple[Path, ...]:
-    """Detect Python package source roots for src/, flat, and monorepo layouts.
-
-    Args:
-        root: Repository root directory.
-        pyproject: Parsed `pyproject.toml` dictionary.
-        exclude_dirs: Directory names skipped during nested discovery.
-
-    Returns:
-        Ordered tuple of resolved source root paths, deepest first.
-    """
-    candidates: list[Path] = []
-    seen: set[Path] = set()
-
-    def _add(p: Path) -> None:
-        resolved = p.resolve()
-        if resolved.is_dir() and resolved not in seen:
-            seen.add(resolved)
-            candidates.append(resolved)
-
-    # 1. Explicit pyproject.toml declarations first (highest priority)
-    ini_opts = _nested_dict(pyproject, "tool", "pytest", "ini_options")
-    for entry in _string_list(ini_opts.get("pythonpath")):
-        _add(root / entry)
-
-    find_cfg = _nested_dict(pyproject, "tool", "setuptools", "packages", "find")
-    for entry in _string_list(find_cfg.get("where")):
-        _add(root / entry)
-
-    astgraph_cfg = _nested_dict(pyproject, "tool", "astgraph")
-    for entry in _string_list(astgraph_cfg.get("source_roots")):
-        _add(root / entry)
-
-    # 2. Standard src/ layout
-    src_dir = root / "src"
-    if src_dir.is_dir():
-        _add(src_dir)
-
-    # 3. Monorepo nested subprojects (up to depth 3)
-    markers = ("pyproject.toml", "setup.py", "setup.cfg")
-    root_resolved = root.resolve()
-    for dirpath, dirnames, filenames in os.walk(root_resolved):
-        cur = Path(dirpath)
-        rel_parts = cur.relative_to(root_resolved).parts
-        dirnames[:] = sorted(
-            d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
-        )
-        if len(rel_parts) >= 3:
-            dirnames[:] = []
-        if cur == root_resolved:
-            continue
-        if any(m in filenames for m in markers):
-            sub_src = cur / "src"
-            if sub_src.is_dir():
-                _add(sub_src)
-            _add(cur)
-
-    # 4. Repo root itself (flat layout & tests/)
-    _add(root_resolved)
-
-    # Sort deeper roots first so src/ and subproject/src take precedence.
-    candidates.sort(key=lambda p: (p == root_resolved, -len(p.parts), p.as_posix()))
-    return tuple(candidates)
-
-
 def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
     ini_opts = _nested_dict(pyproject, "tool", "pytest", "ini_options")
     pf = ini_opts.get("python_files")
@@ -202,29 +111,6 @@ def _get_test_file_patterns(pyproject: dict[str, Any]) -> tuple[str, ...]:
 
 def _is_test_filename(filename: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(filename, pat) for pat in patterns)
-
-
-def _compute_module_names(
-    file_path: Path, source_roots: tuple[Path, ...]
-) -> tuple[str, ...]:
-    """Compute dotted module names for `file_path` across `source_roots`."""
-    names: list[str] = []
-    for sroot in source_roots:
-        try:
-            rel = file_path.relative_to(sroot)
-        except ValueError:
-            continue
-        parts = list(rel.parts)
-        if parts[-1] == "__init__.py":
-            mod_parts = parts[:-1]
-        else:
-            mod_parts = [*parts[:-1], Path(parts[-1]).stem]
-        if not mod_parts:
-            continue
-        if not all(part.isidentifier() for part in mod_parts):
-            continue
-        names.append(".".join(mod_parts))
-    return tuple(dict.fromkeys(names))
 
 
 def _is_type_checking_test(test: ast.expr) -> bool:
@@ -1180,97 +1066,27 @@ def _freeze_attr_map(
 
 
 class AstSourceParser(ISourceParser):
-    """Filesystem and Python AST implementation of `ISourceParser`."""
+    """Python AST and TOML implementation of `ISourceParser`."""
 
-    def parse_project(
-        self,
-        root: str | Path,
-        *,
-        exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS,
-    ) -> ProjectIndex:
+    def load_pyproject(self, root: Path) -> dict[str, Any]:
         """Implementation of abstract method."""
-        start = time.perf_counter()
-        root_path = Path(root).resolve()
-        pyproject = _load_pyproject(root_path)
-        source_roots = detect_source_roots(
-            root_path, pyproject, exclude_dirs=exclude_dirs
+        return _load_pyproject(root)
+
+    def get_test_file_patterns(self, pyproject: dict[str, Any]) -> tuple[str, ...]:
+        """Implementation of abstract method."""
+        return _get_test_file_patterns(pyproject)
+
+    def parse_module(
+        self,
+        file_path: Path,
+        rel_path: str,
+        module_names: tuple[str, ...],
+        test_patterns: tuple[str, ...],
+    ) -> ModuleInfo:
+        """Implementation of abstract method."""
+        return _parse_single_module(
+            file_path,
+            rel_path,
+            module_names,
+            test_patterns,
         )
-        test_patterns = _get_test_file_patterns(pyproject)
-
-        modules: dict[str, ModuleInfo] = {}
-        module_to_file: dict[str, str] = {}
-        package_dirs: dict[str, str] = {}
-        test_files: list[str] = []
-        conftest_files: list[str] = []
-
-        py_files: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(root_path):
-            dirnames[:] = sorted(
-                d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
-            )
-            cur = Path(dirpath)
-            for fname in sorted(filenames):
-                if fname.endswith(".py"):
-                    py_files.append(cur / fname)
-
-            if cur != root_path:
-                for sroot in source_roots:
-                    try:
-                        rel_dir = cur.relative_to(sroot)
-                    except ValueError:
-                        continue
-                    if rel_dir.parts and all(p.isidentifier() for p in rel_dir.parts):
-                        pkg_dotted = ".".join(rel_dir.parts)
-                        package_dirs.setdefault(
-                            pkg_dotted, _to_posix(cur.relative_to(root_path))
-                        )
-
-        for py_file in py_files:
-            rel_path = _to_posix(py_file.relative_to(root_path))
-            mod_names = _compute_module_names(py_file, source_roots)
-            info = _parse_single_module(py_file, rel_path, mod_names, test_patterns)
-            modules[rel_path] = info
-            if info.is_test_file:
-                test_files.append(rel_path)
-            if info.is_conftest:
-                conftest_files.append(rel_path)
-
-            for idx, mname in enumerate(mod_names):
-                if mname not in module_to_file:
-                    module_to_file[mname] = rel_path
-                elif idx == 0:
-                    existing = module_to_file[mname]
-                    if not existing.endswith("__init__.py") and rel_path.endswith(
-                        "__init__.py"
-                    ):
-                        module_to_file[mname] = rel_path
-
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        return ProjectIndex(
-            root=root_path,
-            source_roots=source_roots,
-            modules=modules,
-            module_to_file=module_to_file,
-            package_dirs=package_dirs,
-            test_files=tuple(sorted(test_files)),
-            conftest_files=tuple(sorted(conftest_files)),
-            parse_time_ms=elapsed_ms,
-            pyproject_config=pyproject,
-        )
-
-
-def parse_project(
-    root: str | Path,
-    *,
-    exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS,
-) -> ProjectIndex:
-    """Walk and AST-parse all Python files in a repository.
-
-    Args:
-        root: Path to the repository root directory.
-        exclude_dirs: Directory names excluded from traversal.
-
-    Returns:
-        A populated `ProjectIndex` for the repository.
-    """
-    return AstSourceParser().parse_project(root, exclude_dirs=exclude_dirs)

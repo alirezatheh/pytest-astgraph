@@ -3,7 +3,10 @@
 import subprocess
 from pathlib import Path
 
-from pytest_astgraph.infrastructure.git_diff import GitDiffReader, get_changed_files
+from pytest_astgraph.infrastructure.services.git_diff_reader import (
+    GitDiffReader,
+    get_changed_files,
+)
 
 
 def _write(root: Path, rel: str, content: str) -> Path:

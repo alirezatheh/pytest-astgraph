@@ -1,12 +1,12 @@
-"""Infrastructure adapter reading changed repository paths via git."""
+"""Infrastructure service reading changed repository paths via git."""
 
 # Subprocess runs fixed git subcommands with argument lists and shell=False.
 import subprocess  # nosec B404
 from collections.abc import Iterable
 from pathlib import Path
 
-from pytest_astgraph.application.interfaces import IGitDiffReader
-from pytest_astgraph.domain.models import GitDiffError
+from pytest_astgraph.application.interfaces.git_diff_reader import IGitDiffReader
+from pytest_astgraph.domain.exceptions import GitDiffError
 
 
 def _run_git(repo_root: Path, args: list[str]) -> str:

@@ -1,15 +1,23 @@
-"""Unit tests for DependencyGraph construction, scoping, and exports."""
+"""Unit tests for DependencyGraph construction, scoping, selection, and exports."""
 
 from pathlib import Path
 
-from pytest_astgraph.domain.graph import (
+import pytest
+
+from pytest_astgraph import parse_project
+from pytest_astgraph.domain.dependency_graph_domain_service import (
     DependencyGraph,
     _format_edge_label,
     _merge_frozen_attrs,
     build_graph,
+    explain_from_graph,
+    normalize_changed_paths,
+    select_from_graph,
 )
-from pytest_astgraph.domain.models import Edge, EdgeKind, NodeKind
-from pytest_astgraph.infrastructure.parser import parse_project
+from pytest_astgraph.domain.enums import EdgeKind, NodeKind
+from pytest_astgraph.domain.exceptions import TargetNotFoundError
+from pytest_astgraph.domain.module import Edge
+from pytest_astgraph.domain.selection import FailOpenConfig
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -834,4 +842,274 @@ def test_reexports(shared_fx, self_named):
     }
     cycle_path = graph.reconstruct_path("a", cyclic_parent)
     assert len(cycle_path) == 2
+
+
+def test_normalize_changed_paths_handles_edge_cases(tmp_path: Path) -> None:
+    """Path normalization handles blank, relative, absolute, and outside."""
+    inside = tmp_path / "src" / "a.py"
+    outside = tmp_path.parent / "outside_file.py"
+    normalized = normalize_changed_paths(
+        tmp_path.resolve(),
+        ["", "  ", "./src/a.py", str(inside), str(outside), "src/b.py"],
+    )
+    assert normalized == ["src/a.py", "src/b.py"]
+
+
+def test_domain_fail_open_sentinels_and_root_conftest_rules(
+    tmp_path: Path,
+) -> None:
+    """Pure domain `select_from_graph` evaluates sentinel and root conftest."""
+    _write(tmp_path, "pyproject.toml", '[project]\nname = "demo"\n')
+    _write(tmp_path, "src/demo/__init__.py", "")
+    _write(tmp_path, "src/demo/math_ops.py", "def add(a, b): return a + b\n")
+    _write(
+        tmp_path,
+        "tests/conftest.py",
+        """
+import pytest
+from demo.math_ops import add
+
+@pytest.fixture
+def adder():
+    return add
+""",
+    )
+    _write(
+        tmp_path,
+        "tests/test_math.py",
+        """
+def test_add_one(adder):
+    assert adder(1, 2) == 3
+
+def test_math_plain():
+    assert 2 * 2 == 4
+""",
+    )
+
+    graph = build_graph(parse_project(tmp_path))
+
+    res_cfg = select_from_graph(graph, ["pyproject.toml"])
+    assert res_cfg.fallback_triggered is True
+    assert "pyproject.toml" in (res_cfg.fallback_reason or "")
+
+    res_no_fo = select_from_graph(graph, ["pyproject.toml"], fail_open=False)
+    assert res_no_fo.fallback_triggered is False
+    assert res_no_fo.selected_items == []
+
+    res_cf_clean = select_from_graph(graph, ["tests/conftest.py"])
+    assert res_cf_clean.fallback_triggered is False
+    assert res_cf_clean.selected_items == ["tests/test_math.py::test_add_one"]
+
+    _write(
+        tmp_path,
+        "tests/conftest.py",
+        "def pytest_configure(config):\n    pass\n",
+    )
+    graph_hook = build_graph(parse_project(tmp_path))
+    res_hook_only = select_from_graph(graph_hook, ["tests/conftest.py"])
+    assert res_hook_only.fallback_triggered is True
+    assert "pytest hooks" in (res_hook_only.fallback_reason or "")
+    assert "autouse fixtures" not in (res_hook_only.fallback_reason or "")
+
+    res_no_root_fo = select_from_graph(
+        graph_hook,
+        ["tests/conftest.py"],
+        fail_open_config=FailOpenConfig(
+            enabled=True,
+            fail_open_on_root_conftest=False,
+        ),
+    )
+    assert res_no_root_fo.fallback_triggered is False
+
+    _write(
+        tmp_path,
+        "tests/conftest.py",
+        """
+import pytest
+
+def pytest_configure(config):
+    pass
+
+@pytest.fixture(autouse=True)
+def global_setup():
+    return True
+""",
+    )
+    res_both = select_from_graph(
+        build_graph(parse_project(tmp_path)),
+        ["tests/conftest.py"],
+    )
+    assert res_both.fallback_triggered is True
+    assert "autouse fixtures" in (res_both.fallback_reason or "")
+    assert "pytest hooks" in (res_both.fallback_reason or "")
+
+    _write(tmp_path, "tests/conftest.py", "def bad(:\n    pass\n")
+    res_err = select_from_graph(
+        build_graph(parse_project(tmp_path)),
+        ["tests/conftest.py"],
+    )
+    assert res_err.fallback_triggered is True
+    assert "parse error" in (res_err.fallback_reason or "")
+
+    (tmp_path / "tests/conftest.py").unlink()
+    res_del = select_from_graph(
+        build_graph(parse_project(tmp_path)),
+        ["tests/conftest.py"],
+    )
+    assert res_del.fallback_triggered is True
+    assert "deleted or unreadable" in (res_del.fallback_reason or "")
+
+    _write(
+        tmp_path,
+        "conftest.py",
+        "@pytest.fixture(autouse=True)\ndef root_auto(): return True\n",
+    )
+    res_top = select_from_graph(
+        build_graph(parse_project(tmp_path)),
+        ["conftest.py"],
+    )
+    assert res_top.fallback_triggered is True
+
+    res_docs = select_from_graph(
+        build_graph(parse_project(tmp_path)),
+        ["README.md"],
+    )
+    assert res_docs.fallback_triggered is False
+    assert res_docs.selected_items == []
+
+
+def test_domain_dynamic_imports_deleted_modules_and_explanations(
+    tmp_path: Path,
+) -> None:
+    """Domain service handles dynamic imports, deleted modules, and explain."""
+    _write(
+        tmp_path,
+        "src/pkg/__init__.py",
+        "from . import alive\n",
+    )
+    _write(
+        tmp_path,
+        "src/pkg/plugins.py",
+        "import importlib\ndef load(name): return importlib.import_module(name)\n",
+    )
+    _write(tmp_path, "src/pkg/gone.py", "X = 1\n")
+    _write(tmp_path, "src/pkg/sub/__init__.py", "Y = 2\n")
+    _write(tmp_path, "src/pkg/alive.py", "Z = 3\n")
+    _write(
+        tmp_path,
+        "tests/sub/test_uses_gone.py",
+        """
+from pkg.gone import X
+from pkg import sub
+
+def test_gone():
+    assert X == 1
+
+def test_sub():
+    assert sub.Y == 2
+""",
+    )
+    _write(tmp_path, "tests/test_empty.py", "from pkg.gone import X\n")
+    _write(tmp_path, "tests/test_keep.py", "def test_keep(): assert True\n")
+    _write(
+        tmp_path,
+        "tests/test_alive.py",
+        """
+from pkg.alive import Z
+
+def test_unrelated_first():
+    assert True
+
+def test_z():
+    assert Z == 3
+""",
+    )
+
+    (tmp_path / "src/pkg/gone.py").unlink()
+    (tmp_path / "src/pkg/sub/__init__.py").unlink()
+    graph = build_graph(parse_project(tmp_path))
+
+    res = select_from_graph(
+        graph,
+        [
+            "src/pkg/gone.py",
+            "src/pkg/sub/__init__.py",
+            "notes/deleted.txt",
+            "bad-dir/not_ident.py",
+        ],
+        explain=True,
+    )
+    assert not res.fallback_triggered
+    assert len(res.warnings) == 1
+    assert "importlib.import_module" in res.warnings[0]
+    assert "tests/sub/test_uses_gone.py::test_gone" in res.selected_items
+    assert "tests/sub/test_uses_gone.py::test_sub" in res.selected_items
+    assert "tests/test_empty.py" in res.formatted_explanations
+
+    res_strict = select_from_graph(
+        graph,
+        ["src/pkg/alive.py"],
+        fail_open_on_dynamic_imports=True,
+    )
+    assert res_strict.fallback_triggered is True
+    assert "dynamic import" in (res_strict.fallback_reason or "").lower()
+
+    res_sub_cf = select_from_graph(
+        graph,
+        ["tests/sub/conftest.py"],
+        fail_open=False,
+    )
+    assert res_sub_cf.selected_files == ["tests/sub/test_uses_gone.py"]
+
+    res_file_exp = select_from_graph(
+        graph,
+        ["src/pkg/alive.py"],
+        granularity="file",
+        explain=True,
+    )
+    assert (
+        "src/pkg/alive.py" in res_file_exp.formatted_explanations["tests/test_alive.py"]
+    )
+
+    res_item_seed = select_from_graph(
+        graph,
+        ["tests/test_alive.py::test_z"],
+        granularity="file",
+        explain=True,
+    )
+    assert (
+        "directly modified"
+        in res_item_seed.formatted_explanations["tests/test_alive.py"]
+    )
+
+    res_direct = select_from_graph(
+        graph,
+        ["tests/test_keep.py"],
+        granularity="file",
+        explain=True,
+    )
+    assert (
+        "directly modified" in res_direct.formatted_explanations["tests/test_keep.py"]
+    )
+
+    impacted = explain_from_graph(
+        graph,
+        "tests/test_alive.py::test_z",
+        changed_files=["src/pkg/alive.py"],
+    )
+    assert impacted.impacted is True
+
+    unimpacted = explain_from_graph(
+        graph,
+        "tests/test_keep.py::test_keep",
+        changed_files=["src/pkg/alive.py"],
+    )
+    assert unimpacted.impacted is False
+
+    upstream = explain_from_graph(graph, "tests/test_alive.py::test_z")
+    assert upstream.upstream is not None
+    assert "src/pkg/alive.py" in upstream.upstream
+
+    with pytest.raises(TargetNotFoundError):
+        explain_from_graph(graph, "tests/missing.py")
 

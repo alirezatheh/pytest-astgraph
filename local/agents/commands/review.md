@@ -23,7 +23,7 @@ Read the full diff and open the surrounding code of modified files to confirm ca
 
 ## 2. Big-Picture Logic
 - Does the change solve the stated problem cleanly, without over-complicating or special-casing where a general fix fits?
-- Verify Clean Architecture boundaries ([docs/architecture.md](docs/architecture.md)): `domain/` never imports outer layers, `application/` never imports `infrastructure/` or `presentation/`, and `infrastructure/` implements `application/interfaces.py`.
+- Verify Clean Architecture boundaries ([docs/architecture.md](docs/architecture.md)): `domain/` never imports outer layers or `inject`, `application/` never imports `infrastructure/`, `presentation/`, or `di.py`, `infrastructure/` implements `application/interfaces/` and `application/repositories/`, and `presentation/` dispatches through `Mediator`.
 - Trace callers and downstream consumers across `domain`, `application`, `infrastructure`, `presentation`, and the top-level package facade (`__init__.py`).
 - Check backward compatibility for flat public imports, CLI flags, pytest options, `pyproject.toml` config keys, JSON/DOT output shapes, and MCP JSON-RPC schemas.
 - Verify fail-open safety: any failure to parse or resolve a changed file must never silently skip impacted tests.

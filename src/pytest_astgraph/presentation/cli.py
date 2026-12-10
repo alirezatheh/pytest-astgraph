@@ -4,18 +4,27 @@ import json
 import sys
 from collections.abc import Sequence
 from enum import Enum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal, cast
 
 import typer
 
-from pytest_astgraph.application.selector import (
-    build_dependency_graph,
-    explain_test_impact,
-    select_affected_tests,
+from pytest_astgraph.application.commands.export_graph_command import (
+    ExportGraphCommandRequest,
 )
-from pytest_astgraph.domain.models import GitDiffError, TargetNotFoundError
-from pytest_astgraph.infrastructure.git_diff import GitDiffReader
-from pytest_astgraph.infrastructure.parser import AstSourceParser
+from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.queries.build_dependency_graph_query import (
+    BuildDependencyGraphQueryRequest,
+)
+from pytest_astgraph.application.queries.explain_test_impact_query import (
+    ExplainTestImpactQueryRequest,
+)
+from pytest_astgraph.application.queries.select_affected_tests_query import (
+    SelectAffectedTestsQueryRequest,
+)
+from pytest_astgraph.di import ensure_configured
+from pytest_astgraph.domain.dependency_graph_domain_service import DependencyGraph
+from pytest_astgraph.domain.exceptions import GitDiffError, TargetNotFoundError
+from pytest_astgraph.domain.selection import ImpactExplanation, SelectionResult
 from pytest_astgraph.presentation.mcp_server import run_stdio_server
 
 
@@ -148,19 +157,23 @@ def select_command(
     granularity_lit: Literal["item", "file"] = (
         "file" if granularity == Granularity.FILE else "item"
     )
+    ensure_configured()
     try:
-        result = select_affected_tests(
-            repo,
-            source_parser=AstSourceParser(),
-            git_diff_reader=GitDiffReader(),
-            diff_ref=diff,
-            changed_files=changed_list,
-            include_working_tree=not no_working_tree,
-            granularity=granularity_lit,
-            explain=explain,
-            fail_open=not no_fail_open,
-            fail_open_on_dynamic_imports=True if strict_dynamic else None,
-            include_type_checking=include_type_checking,
+        result = cast(
+            SelectionResult,
+            Mediator.send(
+                SelectAffectedTestsQueryRequest(
+                    repo_root=repo,
+                    diff_ref=diff,
+                    changed_files=changed_list,
+                    include_working_tree=not no_working_tree,
+                    granularity=granularity_lit,
+                    explain=explain,
+                    fail_open=not no_fail_open,
+                    fail_open_on_dynamic_imports=True if strict_dynamic else None,
+                    include_type_checking=include_type_checking,
+                )
+            ),
         )
     except GitDiffError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -267,20 +280,22 @@ def explain_command(
         include_type_checking: Include `if TYPE_CHECKING:` imports.
         as_json: Emit machine-readable JSON output.
     """
-    source_parser = AstSourceParser()
-    git_diff_reader = GitDiffReader()
     changed_list = _flatten_changed(changed)
+    ensure_configured()
 
     try:
-        explanation = explain_test_impact(
-            repo,
-            target,
-            source_parser=source_parser,
-            git_diff_reader=git_diff_reader,
-            changed_files=changed_list,
-            diff_ref=diff,
-            include_working_tree=not no_working_tree,
-            include_type_checking=include_type_checking,
+        explanation = cast(
+            ImpactExplanation,
+            Mediator.send(
+                ExplainTestImpactQueryRequest(
+                    repo_root=repo,
+                    target=target,
+                    changed_files=changed_list,
+                    diff_ref=diff,
+                    include_working_tree=not no_working_tree,
+                    include_type_checking=include_type_checking,
+                )
+            ),
         )
     except TargetNotFoundError:
         print(
@@ -319,6 +334,14 @@ def graph_command(
         bool,
         typer.Option("--json", help="Shortcut for `--format json`."),
     ] = False,
+    output: Annotated[
+        str | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Optional destination file path for json or dot output.",
+        ),
+    ] = None,
     include_type_checking: Annotated[
         bool,
         typer.Option(
@@ -333,19 +356,37 @@ def graph_command(
         repo: Path to the repository root.
         output_format: Output format (`summary`, `json`, or `dot`).
         as_json: Override `output_format` and emit JSON.
+        output: Optional file path to save serialized `json` or `dot` output.
         include_type_checking: Include `if TYPE_CHECKING:` imports.
     """
-    graph = build_dependency_graph(
-        repo,
-        source_parser=AstSourceParser(),
-        include_type_checking=include_type_checking,
-    )
+    ensure_configured()
     fmt = GraphFormat.JSON if as_json else output_format
-    if fmt == GraphFormat.JSON:
-        print(json.dumps(graph.to_dict(), indent=2))
-    elif fmt == GraphFormat.DOT:
-        print(graph.to_dot())
+    if fmt in (GraphFormat.JSON, GraphFormat.DOT):
+        export_fmt: Literal["json", "dot"] = (
+            "json" if fmt == GraphFormat.JSON else "dot"
+        )
+        rendered = cast(
+            str,
+            Mediator.send(
+                ExportGraphCommandRequest(
+                    repo_root=repo,
+                    output_format=export_fmt,
+                    output_path=output,
+                    include_type_checking=include_type_checking,
+                )
+            ),
+        )
+        print(rendered)
     else:
+        graph = cast(
+            DependencyGraph,
+            Mediator.send(
+                BuildDependencyGraphQueryRequest(
+                    repo_root=repo,
+                    include_type_checking=include_type_checking,
+                )
+            ),
+        )
         st = graph.stats()
         print(f"Repository:   {st['repo_root']}")
         print(f"Source roots: {', '.join(st['source_roots'])}")
@@ -380,10 +421,15 @@ def stats_command(
         include_type_checking: Include `if TYPE_CHECKING:` imports.
         as_json: Emit machine-readable JSON output.
     """
-    graph = build_dependency_graph(
-        repo,
-        source_parser=AstSourceParser(),
-        include_type_checking=include_type_checking,
+    ensure_configured()
+    graph = cast(
+        DependencyGraph,
+        Mediator.send(
+            BuildDependencyGraphQueryRequest(
+                repo_root=repo,
+                include_type_checking=include_type_checking,
+            )
+        ),
     )
     st = graph.stats()
     if as_json:

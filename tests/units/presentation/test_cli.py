@@ -302,8 +302,23 @@ def test_cli_graph_and_stats_formats(
     gdata = json.loads(capsys.readouterr().out)
     assert "nodes" in gdata
 
-    assert main(["graph", "--repo", str(tmp_path), "--format", "dot"]) == 0
+    out_dot = tmp_path / "out" / "graph.dot"
+    assert (
+        main(
+            [
+                "graph",
+                "--repo",
+                str(tmp_path),
+                "--format",
+                "dot",
+                "--output",
+                str(out_dot),
+            ]
+        )
+        == 0
+    )
     assert "digraph astgraph" in capsys.readouterr().out
+    assert "digraph astgraph" in out_dot.read_text(encoding="utf-8")
 
     assert main(["stats", "--repo", str(tmp_path), "--json"]) == 0
     st = json.loads(capsys.readouterr().out)

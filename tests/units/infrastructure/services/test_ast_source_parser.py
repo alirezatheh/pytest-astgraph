@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from pytest_astgraph.infrastructure.parser import (
+from pytest_astgraph import parse_project
+from pytest_astgraph.infrastructure.services.ast_source_parser import (
     AstSourceParser,
     _load_pyproject,
+    _nested_dict,
     _parse_toml_fallback,
     _resolve_toml_loader,
-    parse_project,
 )
 
 
@@ -118,7 +119,12 @@ source_roots = ["extra_root"]
         "from billing.tax import compute_tax\ndef test_ok(): assert compute_tax(10)\n",
     )
 
-    index = AstSourceParser().parse_project(tmp_path)
+    index = parse_project(tmp_path)
+    assert AstSourceParser().get_test_file_patterns({"tool": "bad"}) == (
+        "test_*.py",
+        "*_test.py",
+    )
+    assert _nested_dict({"tool": "bad"}, "tool", "pytest") == {}
 
     assert index.module_to_file["cmod"] == "custom_py/cmod.py"
     assert index.module_to_file["wmod"] == "pkg_where/wmod.py"

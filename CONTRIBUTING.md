@@ -53,8 +53,8 @@ For all code files we use a maximum line length of `88`.
 - Document all public modules, classes, functions, and methods using [Google-style docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings).
 - When defining an abstract interface (`ABC`), write the full docstring (summary, `Args`, `Returns`, `Raises`) on the abstract method; concrete overrides carry `"""Implementation of abstract method."""` with any implementation notes placed as standalone comments inside the body.
 - Wrap parameter and entity names in single backticks (`` `name` ``) in docstrings and comments.
-- Use absolute imports for local modules under `src/` (for example, `from pytest_astgraph.domain.graph import DependencyGraph`).
-- Follow the Clean Architecture layer boundaries documented in [docs/architecture.md](docs/architecture.md): `domain` imports only standard library modules, `application` imports only `domain` and `application.interfaces`, `infrastructure` implements `application.interfaces`, and `presentation` composes adapters for CLI, pytest, and MCP entry points.
+- Use absolute imports for local modules under `src/` (for example, `from pytest_astgraph.domain.dependency_graph_domain_service import DependencyGraph`).
+- Follow the Clean Architecture layer boundaries documented in [docs/architecture.md](docs/architecture.md): `domain` imports only standard library modules, `application` imports only `domain`, stdlib, and `inject`, `infrastructure` implements `application/interfaces/` and `application/repositories/`, `di.py` wires bindings and registers CQRS handlers, and `presentation` dispatches requests via `Mediator`.
 - Use `pathlib` instead of `os.path`.
 - Use `os.getenv` instead of reading from `os.environ`.
 - Use [Typer](https://typer.tiangolo.com/) for CLI tools instead of `argparse` or `click` (stdlib-only hook and devtool scripts under `local/precommit/` and `local/devtools/` are exempt).

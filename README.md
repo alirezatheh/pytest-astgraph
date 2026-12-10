@@ -20,7 +20,7 @@ Existing Python test-impact selectors leave critical gaps on modern ephemeral CI
 - **No coverage DB to maintain or corrupt**: Works identically on cold GitHub Actions runners, fresh containers, and ephemeral git worktrees.
 - **Unified Python + Pytest graph**: Understands both `from billing import compute_tax` re-exports through barrel `__init__.py` files *and* `conftest.py` directory-scoped fixtures, `autouse=True`, multi-hop fixture dependency chains, `@pytest.mark.usefixtures`, `@pytest.mark.parametrize` (including `indirect=True` / partial indirect), and `pytest_plugins`.
 - **Safe fail-open defaults**: Automatically falls back to the full test suite with an explicit reason when sentinel config files (`pyproject.toml`, `pytest.ini`, `setup.cfg`, lockfiles) or root `conftest.py` files containing `autouse` fixtures or pytest hooks (`pytest_configure`, `pytest_collection_modifyitems`, etc.) change.
-- **Minimal runtime footprint**: Requires only `pytest>=7.0`, `typer>=0.12`, and the Python standard library; the built-in JSON-RPC 2.0 MCP stdio server uses only the Python standard library.
+- **Minimal runtime footprint**: Requires only `pytest>=7.0`, `typer>=0.12`, `inject>=5.0`, and the Python standard library; the built-in JSON-RPC 2.0 MCP stdio server uses only the Python standard library.
 
 ---
 
@@ -146,11 +146,11 @@ python benchmarks/run_benchmark.py --mode git --clone https://github.com/pallets
 ---
 
 ## How It Works
-`pytest-astgraph` follows Clean Architecture across four layers (`domain/`, `application/`, `infrastructure/`, `presentation/`); see [docs/architecture.md](docs/architecture.md) for the layer map and dependency rule.
+`pytest-astgraph` follows Clean Architecture with CQRS, `Mediator`, and an `inject` Composition Root (`di.py`) across four layers (`domain/`, `application/`, `infrastructure/`, `presentation/`); see [docs/architecture.md](docs/architecture.md) for the layer map and dependency rule.
 
-1. **AST Indexing (`infrastructure/parser.py`)**: Auto-detects `src/`, flat, and nested monorepo source roots; parses absolute/relative imports, `TYPE_CHECKING` guards, `__init__.py` re-export bindings, `mock.patch` / `monkeypatch.setattr` string targets, dynamic import calls, `conftest.py` fixtures (including `autouse`, custom `name=`, scope, hooks), `pytest_plugins`, `@pytest.mark.usefixtures`, `request.getfixturevalue`, and `@pytest.mark.parametrize` (handling `indirect`).
-2. **Unified Graph (`domain/graph.py`)**: Pure dependency graph connecting source modules, symbol-aware `__init__.py` re-exports (avoiding barrel-file hub fan-out while still propagating direct `__init__.py` edits and wildcard/bare imports), directory-scoped `conftest.py` fixture hierarchies (including child shadowing & `super` overrides), fixture-to-fixture chains, and test items.
-3. **Stateless Selection (`application/selector.py` & `infrastructure/git_diff.py`)**: Reads changed files from `git diff --name-status` (tracking renames, deletions, staged/unstaged, and untracked files), evaluates fail-open sentinel rules, runs single-pass BFS reachability, and reconstructs shortest-path explanations.
+1. **AST Indexing (`infrastructure/services/ast_source_parser.py` & `infrastructure/repositories/filesystem_project_index_repository.py`)**: Auto-detects `src/`, flat, and nested monorepo source roots; parses absolute/relative imports, `TYPE_CHECKING` guards, `__init__.py` re-export bindings, `mock.patch` / `monkeypatch.setattr` string targets, dynamic import calls, `conftest.py` fixtures (including `autouse`, custom `name=`, scope, hooks), `pytest_plugins`, `@pytest.mark.usefixtures`, `request.getfixturevalue`, and `@pytest.mark.parametrize` (handling `indirect`).
+2. **Unified Graph & Fail-Open Domain Service (`domain/dependency_graph_domain_service.py`)**: Pure dependency graph connecting source modules, symbol-aware `__init__.py` re-exports (avoiding barrel-file hub fan-out while still propagating direct `__init__.py` edits and wildcard/bare imports), directory-scoped `conftest.py` fixture hierarchies (including child shadowing & `super` overrides), fixture-to-fixture chains, fail-open policy evaluation, and test items.
+3. **CQRS & Stateless Selection (`application/queries/`, `application/commands/`, `application/mediator.py`, & `infrastructure/services/git_diff_reader.py`)**: Reads changed files from `git diff --name-status` (tracking renames, deletions, staged/unstaged, and untracked files), dispatches commands and queries through `Mediator` with dependencies wired in `di.py`, runs single-pass BFS reachability, and reconstructs shortest-path explanations.
 
 ---
 
