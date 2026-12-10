@@ -1,15 +1,22 @@
-"""Unit tests for stdlib git diff service, name-status parsing, and errors."""
+"""Unit tests for `GetGitChangedFilesQuery`, validation, and error cases."""
 
 from pathlib import Path
 
 import pytest
 
-import pytest_astgraph.application.services.git_diff as git_diff_module
-from pytest_astgraph.application.services.git_diff import (
+import pytest_astgraph.application.queries.get_git_changed_files_query as git_query_module
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
+from pytest_astgraph.application.queries.get_git_changed_files_query import (
+    GetGitChangedFilesQueryRequest,
     _parse_name_status,
-    get_changed_files,
 )
 from pytest_astgraph.domain.exceptions import GitDiffError
+
+
+def test_get_git_changed_files_query_request_validation() -> None:
+    """`GetGitChangedFilesQueryRequest` rejects empty or blank `repo_root`."""
+    with pytest.raises(ValueError, match="repo_root"):
+        GetGitChangedFilesQueryRequest(repo_root="  ")
 
 
 def test_parse_name_status_handles_renames_copies_and_prefixes() -> None:
@@ -39,13 +46,17 @@ def test_missing_git_binary_raises_git_diff_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Missing `git` executable raises `GitDiffError`."""
+    ensure_handlers_registered()
     # Simulate an environment where the `git` binary is unavailable.
-    monkeypatch.setattr(git_diff_module.subprocess, "run", _raise_git_not_found)
+    monkeypatch.setattr(git_query_module.subprocess, "run", _raise_git_not_found)
     with pytest.raises(GitDiffError, match="git executable not found"):
-        get_changed_files(tmp_path)
+        Mediator.send(GetGitChangedFilesQueryRequest(repo_root=tmp_path))
 
 
 def test_non_git_directory_raises_git_diff_error(tmp_path: Path) -> None:
-    """Running `get_changed_files` outside a git repo raises `GitDiffError`."""
+    """Running `GetGitChangedFilesQuery` outside git raises `GitDiffError`."""
+    ensure_handlers_registered()
     with pytest.raises(GitDiffError, match="not a git repository"):
-        get_changed_files(tmp_path, diff_ref="HEAD~1")
+        Mediator.send(
+            GetGitChangedFilesQueryRequest(repo_root=tmp_path, diff_ref="HEAD~1")
+        )

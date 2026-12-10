@@ -1,11 +1,14 @@
-"""Application service scanning project Python files into a `ProjectIndex`."""
+"""Query for scanning repository Python files into a `ProjectIndex`."""
 
 import os
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pytest_astgraph.application.mediator import Mediator
+from pytest_astgraph.application.queries.base import QueryHandler
 from pytest_astgraph.domain.ast_parser import (
     get_test_file_patterns,
     is_test_filename,
@@ -211,83 +214,106 @@ def _scan_module_file(
     )
 
 
-def scan_project(
-    root: str | Path,
-    *,
-    exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS,
-) -> ProjectIndex:
-    """Walk `root` and AST-parse all Python files into a `ProjectIndex`.
+@dataclass(frozen=True)
+class ScanProjectQueryRequest:
+    """Validated query request for scanning a repo into a `ProjectIndex`."""
 
-    Args:
-        root: Repository root directory.
-        exclude_dirs: Directory names excluded from traversal.
+    repo_root: str | Path
+    exclude_dirs: frozenset[str] = DEFAULT_EXCLUDE_DIRS
 
-    Returns:
-        Populated `ProjectIndex` for `root`.
-    """
-    start = time.perf_counter()
-    root_path = Path(root).resolve()
-    pyproject = load_pyproject(root_path)
-    source_roots = detect_source_roots(root_path, pyproject, exclude_dirs=exclude_dirs)
-    test_patterns = get_test_file_patterns(pyproject)
+    def __post_init__(self) -> None:
+        if not str(self.repo_root).strip():
+            raise ValueError("`repo_root` must not be empty.")
 
-    modules: dict[str, ModuleInfo] = {}
-    module_to_file: dict[str, str] = {}
-    package_dirs: dict[str, str] = {}
-    test_files: list[str] = []
-    conftest_files: list[str] = []
 
-    py_files: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root_path):
-        dirnames[:] = sorted(
-            d for d in dirnames if not _is_excluded_dir(d, exclude_dirs)
+@dataclass(frozen=True)
+class ScanProjectQueryResponse:
+    """Query response containing the scanned repository `ProjectIndex`."""
+
+    index: ProjectIndex
+
+
+@Mediator.register
+class ScanProjectQuery(QueryHandler[ScanProjectQueryRequest, ScanProjectQueryResponse]):
+    """Walk and AST-parse repository Python files into a `ProjectIndex`."""
+
+    def handle(self, request: ScanProjectQueryRequest) -> ScanProjectQueryResponse:
+        """Scan `request.repo_root` and return its `ProjectIndex` response.
+
+        Args:
+            request: Validated project scan query parameters.
+
+        Returns:
+            `ScanProjectQueryResponse` holding the populated `ProjectIndex`.
+        """
+        start = time.perf_counter()
+        root_path = Path(request.repo_root).resolve()
+        pyproject = load_pyproject(root_path)
+        source_roots = detect_source_roots(
+            root_path,
+            pyproject,
+            exclude_dirs=request.exclude_dirs,
         )
-        cur = Path(dirpath)
-        for fname in sorted(filenames):
-            if fname.endswith(".py"):
-                py_files.append(cur / fname)
+        test_patterns = get_test_file_patterns(pyproject)
 
-        if cur != root_path:
-            for sroot in source_roots:
-                try:
-                    rel_dir = cur.relative_to(sroot)
-                except ValueError:
-                    continue
-                if rel_dir.parts and all(p.isidentifier() for p in rel_dir.parts):
-                    pkg_dotted = ".".join(rel_dir.parts)
-                    package_dirs.setdefault(
-                        pkg_dotted, _to_posix(cur.relative_to(root_path))
-                    )
+        modules: dict[str, ModuleInfo] = {}
+        module_to_file: dict[str, str] = {}
+        package_dirs: dict[str, str] = {}
+        test_files: list[str] = []
+        conftest_files: list[str] = []
 
-    for py_file in py_files:
-        rel_path = _to_posix(py_file.relative_to(root_path))
-        mod_names = _compute_module_names(py_file, source_roots)
-        info = _scan_module_file(py_file, rel_path, mod_names, test_patterns)
-        modules[rel_path] = info
-        if info.is_test_file:
-            test_files.append(rel_path)
-        if info.is_conftest:
-            conftest_files.append(rel_path)
+        py_files: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(root_path):
+            dirnames[:] = sorted(
+                d for d in dirnames if not _is_excluded_dir(d, request.exclude_dirs)
+            )
+            cur = Path(dirpath)
+            for fname in sorted(filenames):
+                if fname.endswith(".py"):
+                    py_files.append(cur / fname)
 
-        for idx, mname in enumerate(mod_names):
-            if mname not in module_to_file:
-                module_to_file[mname] = rel_path
-            elif idx == 0:
-                existing = module_to_file[mname]
-                if not existing.endswith("__init__.py") and rel_path.endswith(
-                    "__init__.py"
-                ):
+            if cur != root_path:
+                for sroot in source_roots:
+                    try:
+                        rel_dir = cur.relative_to(sroot)
+                    except ValueError:
+                        continue
+                    if rel_dir.parts and all(p.isidentifier() for p in rel_dir.parts):
+                        pkg_dotted = ".".join(rel_dir.parts)
+                        package_dirs.setdefault(
+                            pkg_dotted, _to_posix(cur.relative_to(root_path))
+                        )
+
+        for py_file in py_files:
+            rel_path = _to_posix(py_file.relative_to(root_path))
+            mod_names = _compute_module_names(py_file, source_roots)
+            info = _scan_module_file(py_file, rel_path, mod_names, test_patterns)
+            modules[rel_path] = info
+            if info.is_test_file:
+                test_files.append(rel_path)
+            if info.is_conftest:
+                conftest_files.append(rel_path)
+
+            for idx, mname in enumerate(mod_names):
+                if mname not in module_to_file:
                     module_to_file[mname] = rel_path
+                elif idx == 0:
+                    existing = module_to_file[mname]
+                    if not existing.endswith("__init__.py") and rel_path.endswith(
+                        "__init__.py"
+                    ):
+                        module_to_file[mname] = rel_path
 
-    elapsed_ms = (time.perf_counter() - start) * 1000.0
-    return ProjectIndex(
-        root=root_path,
-        source_roots=source_roots,
-        modules=modules,
-        module_to_file=module_to_file,
-        package_dirs=package_dirs,
-        test_files=tuple(sorted(test_files)),
-        conftest_files=tuple(sorted(conftest_files)),
-        parse_time_ms=elapsed_ms,
-        pyproject_config=pyproject,
-    )
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        index = ProjectIndex(
+            root=root_path,
+            source_roots=source_roots,
+            modules=modules,
+            module_to_file=module_to_file,
+            package_dirs=package_dirs,
+            test_files=tuple(sorted(test_files)),
+            conftest_files=tuple(sorted(conftest_files)),
+            parse_time_ms=elapsed_ms,
+            pyproject_config=pyproject,
+        )
+        return ScanProjectQueryResponse(index=index)

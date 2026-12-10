@@ -3,14 +3,18 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from pytest_astgraph.application.mediator import Mediator
 from pytest_astgraph.application.queries.base import QueryHandler
-from pytest_astgraph.application.services.git_diff import get_changed_files
-from pytest_astgraph.application.services.project_scanner import (
+from pytest_astgraph.application.queries.get_git_changed_files_query import (
+    GetGitChangedFilesQueryRequest,
+    GetGitChangedFilesQueryResponse,
+)
+from pytest_astgraph.application.queries.scan_project_query import (
+    ScanProjectQueryRequest,
+    ScanProjectQueryResponse,
     resolve_changed_paths,
-    scan_project,
 )
 from pytest_astgraph.domain.dependency_graph_domain_service import (
     DependencyGraph,
@@ -69,9 +73,17 @@ class SelectAffectedTestsQuery(
         root_path = Path(request.repo_root).resolve()
 
         if request.graph is None:
-            index = scan_project(root_path, exclude_dirs=request.exclude_dirs)
+            scan_response = cast(
+                ScanProjectQueryResponse,
+                Mediator.send(
+                    ScanProjectQueryRequest(
+                        repo_root=root_path,
+                        exclude_dirs=request.exclude_dirs,
+                    )
+                ),
+            )
             graph = build_graph(
-                index,
+                scan_response.index,
                 include_type_checking=request.include_type_checking,
             )
         else:
@@ -92,11 +104,17 @@ class SelectAffectedTestsQuery(
             changed_paths: Iterable[str] = resolve_changed_paths(request.changed_files)
         else:
             try:
-                changed_paths = get_changed_files(
-                    root_path,
-                    diff_ref=request.diff_ref,
-                    include_working_tree=request.include_working_tree,
+                git_response = cast(
+                    GetGitChangedFilesQueryResponse,
+                    Mediator.send(
+                        GetGitChangedFilesQueryRequest(
+                            repo_root=root_path,
+                            diff_ref=request.diff_ref,
+                            include_working_tree=request.include_working_tree,
+                        )
+                    ),
                 )
+                changed_paths = git_response.changed_files
             except GitDiffError as exc:
                 if effective_config.enabled:
                     git_error = str(exc)

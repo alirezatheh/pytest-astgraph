@@ -1,15 +1,17 @@
-"""Unit tests for stdlib project scanning in `project_scanner`."""
+"""Unit tests for `ScanProjectQuery`, request validation, and helpers."""
 
 from pathlib import Path
 
 import pytest
 
-from pytest_astgraph.application.services.project_scanner import (
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
+from pytest_astgraph.application.queries.scan_project_query import (
+    ScanProjectQueryRequest,
+    ScanProjectQueryResponse,
     _nested_dict,
     _string_list,
     load_pyproject,
     resolve_changed_paths,
-    scan_project,
 )
 
 
@@ -18,6 +20,12 @@ def _write(root: Path, rel: str, content: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     return path
+
+
+def test_scan_project_query_request_validation() -> None:
+    """`ScanProjectQueryRequest` rejects empty or blank `repo_root`."""
+    with pytest.raises(ValueError, match="repo_root"):
+        ScanProjectQueryRequest(repo_root="   ")
 
 
 def test_load_pyproject_valid_and_error_edge_cases(
@@ -49,14 +57,15 @@ extra_sentinel_patterns = ["a/*.sql"]
     def _raise_os_error(self: Path, encoding: str = "utf-8") -> str:
         raise OSError(f"permission denied ({encoding})")
 
+    # Simulate an OS-level permission error reading pyproject.toml.
     monkeypatch.setattr(Path, "read_text", _raise_os_error)
     assert load_pyproject(tmp_path) == {}
 
 
-def test_scan_project_src_layout_monorepo_and_pyproject_roots(
+def test_scan_project_query_src_layout_monorepo_and_pyproject_roots(
     tmp_path: Path,
 ) -> None:
-    """Scanner detects src/, nested subprojects, and pyproject roots."""
+    """`ScanProjectQuery` detects src/, subprojects, and pyproject roots."""
     _write(
         tmp_path,
         "pyproject.toml",
@@ -110,7 +119,10 @@ source_roots = ["extra_root"]
         "from billing.tax import compute_tax\ndef test_ok(): assert compute_tax(10)\n",
     )
 
-    index = scan_project(tmp_path)
+    ensure_handlers_registered()
+    response = Mediator.send(ScanProjectQueryRequest(repo_root=tmp_path))
+    assert isinstance(response, ScanProjectQueryResponse)
+    index = response.index
 
     assert index.module_to_file["cmod"] == "custom_py/cmod.py"
     assert index.module_to_file["wmod"] == "pkg_where/wmod.py"
@@ -128,10 +140,10 @@ source_roots = ["extra_root"]
     assert index.modules["src/billing/tax.py"].primary_module == "billing.tax"
 
 
-def test_scan_project_lists_init_precedence_and_decode_errors(
+def test_scan_project_query_lists_init_precedence_and_decode_errors(
     tmp_path: Path,
 ) -> None:
-    """Scanner handles list options, init precedence, and bad UTF-8 files."""
+    """`ScanProjectQuery` handles list options, init precedence, and errors."""
     _write(
         tmp_path,
         "pyproject.toml",
@@ -163,7 +175,9 @@ where = ["lib_b"]
     bad_utf8 = tmp_path / "pkg_bad_bytes.py"
     bad_utf8.write_bytes(b"\xff\xfe\x00invalid")
 
-    index = scan_project(tmp_path)
+    ensure_handlers_registered()
+    response = Mediator.send(ScanProjectQueryRequest(repo_root=tmp_path))
+    index = response.index
 
     assert index.module_to_file["alpha"] == "lib_a/alpha.py"
     assert index.module_to_file["beta"] == "lib_b/beta.py"

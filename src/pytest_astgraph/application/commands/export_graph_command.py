@@ -2,11 +2,14 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from pytest_astgraph.application.commands.base import CommandHandler
 from pytest_astgraph.application.mediator import Mediator
-from pytest_astgraph.application.services.project_scanner import scan_project
+from pytest_astgraph.application.queries.scan_project_query import (
+    ScanProjectQueryRequest,
+    ScanProjectQueryResponse,
+)
 from pytest_astgraph.domain.dependency_graph_domain_service import build_graph
 from pytest_astgraph.domain.graph_serializer import (
     serialize_graph_dot,
@@ -53,9 +56,17 @@ class ExportGraphCommand(CommandHandler[ExportGraphCommandRequest, str]):
             Serialized JSON or Graphviz DOT graph text.
         """
         root_path = Path(request.repo_root).resolve()
-        index = scan_project(root_path, exclude_dirs=request.exclude_dirs)
+        scan_response = cast(
+            ScanProjectQueryResponse,
+            Mediator.send(
+                ScanProjectQueryRequest(
+                    repo_root=root_path,
+                    exclude_dirs=request.exclude_dirs,
+                )
+            ),
+        )
         graph = build_graph(
-            index,
+            scan_response.index,
             include_type_checking=request.include_type_checking,
         )
         rendered = (

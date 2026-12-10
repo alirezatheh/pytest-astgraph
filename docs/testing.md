@@ -66,10 +66,9 @@ src/pytest_astgraph/                        tests/units/                        
 │   ├── graph_serializer.py                 │                                               │
 │   └── dependency_graph_domain_service.py  │                                               │
 ├── application/                            ├── application/                                ├── application/
-│   ├── mediator.py                         │   ├── test_mediator.py                        │   ├── queries/
-│   ├── commands/                           │   ├── commands/                               │   │   └── test_select_affected_tests_query.py
-│   ├── queries/                            │   ├── queries/                                │   └── services/
-│   └── services/                           │   └── services/                               │       └── test_git_diff.py
+│   ├── mediator.py                         │   ├── test_mediator.py                        │   └── queries/
+│   ├── commands/                           │   ├── commands/                               │       ├── test_get_git_changed_files_query.py
+│   └── queries/                            │   └── queries/                                │       └── test_select_affected_tests_query.py
 └── presentation/                           └── presentation/                               └── presentation/
     ├── cli.py                                  ├── test_cli.py                                 ├── test_cli.py
     ├── plugin.py                               └── test_mcp_server.py                          ├── test_mcp_server.py

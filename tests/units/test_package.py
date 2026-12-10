@@ -8,12 +8,21 @@ import pytest
 
 import pytest_astgraph
 from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
-from pytest_astgraph.application.services.git_diff import get_changed_files
-from pytest_astgraph.application.services.project_scanner import scan_project
+from pytest_astgraph.application.queries.get_git_changed_files_query import (
+    GetGitChangedFilesQuery,
+    GetGitChangedFilesQueryRequest,
+    GetGitChangedFilesQueryResponse,
+)
+from pytest_astgraph.application.queries.scan_project_query import (
+    ScanProjectQuery,
+    ScanProjectQueryRequest,
+    ScanProjectQueryResponse,
+)
 from pytest_astgraph.domain.ast_parser import (
     parse_fail_open_toml,
     parse_python_source,
 )
+from pytest_astgraph.domain.exceptions import GitDiffError
 from pytest_astgraph.domain.graph_serializer import (
     serialize_graph_dot,
     serialize_graph_json,
@@ -29,8 +38,17 @@ def _write(root: Path, rel: str, content: str) -> Path:
 
 def test_package_lazy_exports_and_missing_attribute() -> None:
     """Lazy top-level exports resolve public symbols and reject old ones."""
-    assert pytest_astgraph.get_changed_files is get_changed_files
-    assert pytest_astgraph.scan_project is scan_project
+    assert pytest_astgraph.ScanProjectQuery is ScanProjectQuery
+    assert pytest_astgraph.ScanProjectQueryRequest is ScanProjectQueryRequest
+    assert pytest_astgraph.ScanProjectQueryResponse is ScanProjectQueryResponse
+    assert pytest_astgraph.GetGitChangedFilesQuery is GetGitChangedFilesQuery
+    assert (
+        pytest_astgraph.GetGitChangedFilesQueryRequest is GetGitChangedFilesQueryRequest
+    )
+    assert (
+        pytest_astgraph.GetGitChangedFilesQueryResponse
+        is GetGitChangedFilesQueryResponse
+    )
     assert pytest_astgraph.Mediator is Mediator
     assert pytest_astgraph.ensure_handlers_registered is ensure_handlers_registered
     assert pytest_astgraph.parse_python_source is parse_python_source
@@ -41,6 +59,8 @@ def test_package_lazy_exports_and_missing_attribute() -> None:
     assert pytest_astgraph.ModuleInfo.__name__ == "ModuleInfo"
     assert pytest_astgraph.TestItemDef.__name__ == "TestItemDef"
     assert callable(pytest_astgraph.parse_project)
+    assert callable(pytest_astgraph.scan_project)
+    assert callable(pytest_astgraph.get_changed_files)
     assert callable(pytest_astgraph.build_graph)
     assert callable(pytest_astgraph.build_dependency_graph)
     assert callable(pytest_astgraph.select_affected_tests)
@@ -72,6 +92,12 @@ def test_package_facade_dispatches_queries_and_commands(
 
     index_default = pytest_astgraph.parse_project(tmp_path)
     assert "src/demo/core.py" in index_default.modules
+
+    index_scanned = pytest_astgraph.scan_project(tmp_path, exclude_dirs=frozenset())
+    assert "src/demo/core.py" in index_scanned.modules
+
+    with pytest.raises(GitDiffError):
+        pytest_astgraph.get_changed_files(tmp_path)
 
     graph = pytest_astgraph.build_dependency_graph(tmp_path)
     assert graph.all_test_items == ("tests/test_core.py::test_val",)

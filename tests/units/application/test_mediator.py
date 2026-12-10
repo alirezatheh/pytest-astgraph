@@ -108,4 +108,4 @@ def test_register_and_ensure_handlers_registered(
     # Calling a second time is a fast no-op.
     ensure_handlers_registered()
     register_handlers()
-    assert len(Mediator.registered_handlers()) >= 4
+    assert len(Mediator.registered_handlers()) >= 6

@@ -8,6 +8,8 @@ __handlers__: dict[Any, type[Any]] = {}
 
 _HANDLER_MODULES: tuple[str, ...] = (
     "pytest_astgraph.application.commands.export_graph_command",
+    "pytest_astgraph.application.queries.scan_project_query",
+    "pytest_astgraph.application.queries.get_git_changed_files_query",
     "pytest_astgraph.application.queries.build_dependency_graph_query",
     "pytest_astgraph.application.queries.select_affected_tests_query",
     "pytest_astgraph.application.queries.explain_test_impact_query",

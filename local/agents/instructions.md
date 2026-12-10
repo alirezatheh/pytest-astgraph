@@ -26,7 +26,7 @@
 
 ## Hard Rules
 - **Plain, human commit messages and PR descriptions.** Use an imperative, present-tense summary line with no conventional-commit prefixes (`feat:`, `fix:`, etc.) and no automated attribution trailers. The `git-commit-message-guidelines` pre-commit hook rejects past-tense or third-person openers (`Added...`, `Fixes...`).
-- **Respect Clean Architecture boundaries.** Follow [docs/architecture.md](docs/architecture.md): `domain/` imports only pure stdlib with zero filesystem or subprocess I/O, `application/` imports only `domain/` and stdlib (CQRS commands/queries, `Mediator`, and stdlib services), and `presentation/` dispatches via `Mediator` without importing `application/services/`. Never add fake `infrastructure/`, `repositories/`, or `di.py` layers for stdlib code. Verified by `tests/units/domain/test_architecture_boundaries.py`.
+- **Respect Clean Architecture boundaries.** Follow [docs/architecture.md](docs/architecture.md): `domain/` imports only pure stdlib with zero filesystem or subprocess I/O, `application/` imports only `domain/` and stdlib using pure CQRS (`commands/`, `queries/`, and `Mediator` — no `application/services/`), and `presentation/` dispatches via `Mediator`. Never add fake `infrastructure/`, `repositories/`, `application/services/`, or `di.py` layers for stdlib code. Verified by `tests/units/domain/test_architecture_boundaries.py`.
 - **No inline comments.** Comments go on their own line above the code, never trailing on the same line (exceptions: `# noqa`, `# nosec`, `# type: ignore`, `# pragma`). Enforced by `no-inline-comments`.
 - **Python file guidelines.** The `python-file-guidelines` hook rejects shebangs, empty `__init__.py` files (use `"""NOTE: Do not remove this file."""` when an empty marker must stay), `from __future__ import annotations`, `argparse`/`click` outside `local/precommit/` and `local/devtools/` (use Typer instead), `os.path` (use `pathlib`), `os.environ` reads (use `os.getenv`), relative imports outside `tests/`, deprecated `typing` generics (`List`/`Dict`/`Set`/`Tuple`/`FrozenSet`/`Type` — use built-ins), and eager formatting in `logging` calls (use lazy `%s`).
 - **No max line length in Markdown.** The `88`/`79` line-length limits apply to Python code, comments, and docstrings only. Never hard-wrap prose lines in Markdown files; keep each paragraph, list item, or blockquote paragraph on a single line. Enforced by `markdown-guidelines`.
@@ -47,7 +47,7 @@
 ```
 src/pytest_astgraph/
   domain/              pure value objects, enums, exceptions, AST/TOML parser, graph serializer, and dependency graph domain service (zero I/O)
-  application/         Mediator, CQRS commands/queries, and stdlib application services (project scanner, git diff)
+  application/         Mediator and pure CQRS commands/queries (project scan, git diff, graph, selection, impact explanation, export)
   presentation/        Typer CLI, pytest plugin, and MCP JSON-RPC stdio server
 tests/units/           fast isolated unit tests mirroring src/pytest_astgraph/
 tests/integration/     end-to-end tests auto-marked with @pytest.mark.integration

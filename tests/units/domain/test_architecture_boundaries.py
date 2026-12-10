@@ -171,7 +171,7 @@ def test_presentation_dispatches_via_mediator_not_services() -> None:
 
 
 def test_only_three_clean_layers_exist_without_fake_layers() -> None:
-    """Package has only `domain`, `application`, `presentation` subpackages."""
+    """Package has only pure Clean Architecture and pure CQRS directories."""
     subpackages = {
         path.name
         for path in PACKAGE_ROOT.iterdir()
@@ -182,6 +182,19 @@ def test_only_three_clean_layers_exist_without_fake_layers() -> None:
     assert not (PACKAGE_ROOT / "infrastructure").exists()
     assert not (PACKAGE_ROOT / "application" / "repositories").exists()
     assert not (PACKAGE_ROOT / "application" / "interfaces").exists()
+    assert not (PACKAGE_ROOT / "application" / "services").exists()
+
+    application_entries = {
+        path.name
+        for path in (PACKAGE_ROOT / "application").iterdir()
+        if path.name != "__pycache__"
+    }
+    assert application_entries == {
+        "__init__.py",
+        "mediator.py",
+        "commands",
+        "queries",
+    }
 
 
 def test_every_command_and_query_handler_is_registered_in_mediator() -> None:

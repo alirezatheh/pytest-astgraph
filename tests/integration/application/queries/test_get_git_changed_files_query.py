@@ -1,9 +1,14 @@
-"""Integration tests for `get_changed_files` against real git repositories."""
+"""Integration tests for `GetGitChangedFilesQuery` against real git repos."""
 
 import subprocess
 from pathlib import Path
 
-from pytest_astgraph.application.services.git_diff import get_changed_files
+import pytest_astgraph
+from pytest_astgraph.application.mediator import Mediator, ensure_handlers_registered
+from pytest_astgraph.application.queries.get_git_changed_files_query import (
+    GetGitChangedFilesQueryRequest,
+    GetGitChangedFilesQueryResponse,
+)
 
 
 def _write(root: Path, rel: str, content: str) -> Path:
@@ -34,20 +39,29 @@ def _init_repo(root: Path) -> None:
     _git(root, "commit", "-m", "initial")
 
 
-def test_get_changed_files_tracks_working_tree_renames_and_subdirs(
+def test_get_git_changed_files_query_tracks_working_tree_renames_and_subdirs(
     tmp_path: Path,
 ) -> None:
-    """`get_changed_files` tracks working tree, renames, and subdirs."""
+    """`GetGitChangedFilesQuery` tracks working tree, renames, and subdirs."""
     _init_repo(tmp_path)
+    ensure_handlers_registered()
 
-    assert get_changed_files(tmp_path, include_working_tree=False) == []
+    empty_resp = Mediator.send(
+        GetGitChangedFilesQueryRequest(repo_root=tmp_path, include_working_tree=False)
+    )
+    assert isinstance(empty_resp, GetGitChangedFilesQueryResponse)
+    assert empty_resp.changed_files == ()
 
     # Working tree edits (both staged and unstaged on same file) and untracked.
     _write(tmp_path, "src/a.py", "A = 10\n")
     _git(tmp_path, "add", "src/a.py")
     _write(tmp_path, "src/a.py", "A = 20\n")
     _write(tmp_path, "src/untracked.py", "U = 1\n")
-    assert get_changed_files(tmp_path, include_working_tree=True) == [
+    wt_resp = Mediator.send(
+        GetGitChangedFilesQueryRequest(repo_root=tmp_path, include_working_tree=True)
+    )
+    assert wt_resp.changed_files == ("src/a.py", "src/untracked.py")
+    assert pytest_astgraph.get_changed_files(tmp_path, include_working_tree=True) == [
         "src/a.py",
         "src/untracked.py",
     ]
@@ -58,12 +72,14 @@ def test_get_changed_files_tracks_working_tree_renames_and_subdirs(
     # Rename detection includes both old and new paths.
     _git(tmp_path, "mv", "src/b.py", "src/b_renamed.py")
     _git(tmp_path, "commit", "-m", "rename b")
-    changed = get_changed_files(
-        tmp_path,
-        diff_ref="HEAD~1",
-        include_working_tree=False,
+    rename_resp = Mediator.send(
+        GetGitChangedFilesQueryRequest(
+            repo_root=tmp_path,
+            diff_ref="HEAD~1",
+            include_working_tree=False,
+        )
     )
-    assert changed == ["src/b.py", "src/b_renamed.py"]
+    assert rename_resp.changed_files == ("src/b.py", "src/b_renamed.py")
 
     # Subdirectory root strips the repo prefix for tracked and untracked.
     sub_pkg = tmp_path / "packages" / "sub"
@@ -73,7 +89,7 @@ def test_get_changed_files_tracks_working_tree_renames_and_subdirs(
     _write(sub_pkg, "mod.py", "V = 2\n")
     _write(sub_pkg, "new_file.py", "U = 3\n")
 
-    assert get_changed_files(sub_pkg, include_working_tree=True) == [
-        "mod.py",
-        "new_file.py",
-    ]
+    sub_resp = Mediator.send(
+        GetGitChangedFilesQueryRequest(repo_root=sub_pkg, include_working_tree=True)
+    )
+    assert sub_resp.changed_files == ("mod.py", "new_file.py")

@@ -18,11 +18,19 @@ if TYPE_CHECKING:
     from pytest_astgraph.application.queries.explain_test_impact_query import (
         ExplainTestImpactQueryRequest,
     )
+    from pytest_astgraph.application.queries.get_git_changed_files_query import (
+        GetGitChangedFilesQuery,
+        GetGitChangedFilesQueryRequest,
+        GetGitChangedFilesQueryResponse,
+    )
+    from pytest_astgraph.application.queries.scan_project_query import (
+        ScanProjectQuery,
+        ScanProjectQueryRequest,
+        ScanProjectQueryResponse,
+    )
     from pytest_astgraph.application.queries.select_affected_tests_query import (
         SelectAffectedTestsQueryRequest,
     )
-    from pytest_astgraph.application.services.git_diff import get_changed_files
-    from pytest_astgraph.application.services.project_scanner import scan_project
     from pytest_astgraph.domain.ast_parser import (
         parse_fail_open_toml,
         parse_python_source,
@@ -61,12 +69,18 @@ __all__ = [
     "ExportGraphCommandRequest",
     "FailOpenConfig",
     "FixtureDef",
+    "GetGitChangedFilesQuery",
+    "GetGitChangedFilesQueryRequest",
+    "GetGitChangedFilesQueryResponse",
     "GitDiffError",
     "ImpactExplanation",
     "Mediator",
     "ModuleInfo",
     "NodeKind",
     "ProjectIndex",
+    "ScanProjectQuery",
+    "ScanProjectQueryRequest",
+    "ScanProjectQueryResponse",
     "SelectAffectedTestsQueryRequest",
     "SelectionResult",
     "TargetNotFoundError",
@@ -108,6 +122,18 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     ),
     "FailOpenConfig": ("pytest_astgraph.domain.selection", "FailOpenConfig"),
     "FixtureDef": ("pytest_astgraph.domain.module", "FixtureDef"),
+    "GetGitChangedFilesQuery": (
+        "pytest_astgraph.application.queries.get_git_changed_files_query",
+        "GetGitChangedFilesQuery",
+    ),
+    "GetGitChangedFilesQueryRequest": (
+        "pytest_astgraph.application.queries.get_git_changed_files_query",
+        "GetGitChangedFilesQueryRequest",
+    ),
+    "GetGitChangedFilesQueryResponse": (
+        "pytest_astgraph.application.queries.get_git_changed_files_query",
+        "GetGitChangedFilesQueryResponse",
+    ),
     "GitDiffError": ("pytest_astgraph.domain.exceptions", "GitDiffError"),
     "ImpactExplanation": (
         "pytest_astgraph.domain.selection",
@@ -117,6 +143,18 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ModuleInfo": ("pytest_astgraph.domain.module", "ModuleInfo"),
     "NodeKind": ("pytest_astgraph.domain.enums", "NodeKind"),
     "ProjectIndex": ("pytest_astgraph.domain.module", "ProjectIndex"),
+    "ScanProjectQuery": (
+        "pytest_astgraph.application.queries.scan_project_query",
+        "ScanProjectQuery",
+    ),
+    "ScanProjectQueryRequest": (
+        "pytest_astgraph.application.queries.scan_project_query",
+        "ScanProjectQueryRequest",
+    ),
+    "ScanProjectQueryResponse": (
+        "pytest_astgraph.application.queries.scan_project_query",
+        "ScanProjectQueryResponse",
+    ),
     "SelectAffectedTestsQueryRequest": (
         "pytest_astgraph.application.queries.select_affected_tests_query",
         "SelectAffectedTestsQueryRequest",
@@ -135,10 +173,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "pytest_astgraph.application.mediator",
         "ensure_handlers_registered",
     ),
-    "get_changed_files": (
-        "pytest_astgraph.application.services.git_diff",
-        "get_changed_files",
-    ),
     "parse_fail_open_toml": (
         "pytest_astgraph.domain.ast_parser",
         "parse_fail_open_toml",
@@ -146,10 +180,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "parse_python_source": (
         "pytest_astgraph.domain.ast_parser",
         "parse_python_source",
-    ),
-    "scan_project": (
-        "pytest_astgraph.application.services.project_scanner",
-        "scan_project",
     ),
     "serialize_graph_dot": (
         "pytest_astgraph.domain.graph_serializer",
@@ -186,11 +216,74 @@ def parse_project(
     Returns:
         A populated `ProjectIndex` for the repository.
     """
-    from pytest_astgraph.application.services.project_scanner import scan_project
+    from pytest_astgraph.application.queries.scan_project_query import (
+        ScanProjectQueryRequest,
+        ScanProjectQueryResponse,
+    )
     from pytest_astgraph.domain.module import DEFAULT_EXCLUDE_DIRS
 
     effective_excludes = DEFAULT_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs
-    return scan_project(root, exclude_dirs=effective_excludes)
+    response = cast(
+        ScanProjectQueryResponse,
+        _dispatch(
+            ScanProjectQueryRequest(
+                repo_root=root,
+                exclude_dirs=effective_excludes,
+            )
+        ),
+    )
+    return response.index
+
+
+def scan_project(
+    root: str | Path,
+    *,
+    exclude_dirs: "frozenset[str] | None" = None,
+) -> "ProjectIndex":
+    """Scan and AST-parse all Python files in a repository via `Mediator`.
+
+    Args:
+        root: Path to the repository root directory.
+        exclude_dirs: Optional directory names excluded from traversal.
+
+    Returns:
+        A populated `ProjectIndex` for the repository.
+    """
+    return parse_project(root, exclude_dirs=exclude_dirs)
+
+
+def get_changed_files(
+    repo_root: str | Path,
+    *,
+    diff_ref: str | None = None,
+    include_working_tree: bool = True,
+) -> list[str]:
+    """Collect changed file paths relative to `repo_root` via `Mediator`.
+
+    Args:
+        repo_root: Path to the git repository or subdirectory root.
+        diff_ref: Optional git diff ref or commit range.
+        include_working_tree: Include staged, unstaged, and untracked files.
+
+    Returns:
+        Sorted list of POSIX paths relative to `repo_root`.
+    """
+    from pytest_astgraph.application.queries.get_git_changed_files_query import (
+        GetGitChangedFilesQueryRequest,
+        GetGitChangedFilesQueryResponse,
+    )
+
+    response = cast(
+        GetGitChangedFilesQueryResponse,
+        _dispatch(
+            GetGitChangedFilesQueryRequest(
+                repo_root=repo_root,
+                diff_ref=diff_ref,
+                include_working_tree=include_working_tree,
+            )
+        ),
+    )
+    return list(response.changed_files)
 
 
 def build_dependency_graph(

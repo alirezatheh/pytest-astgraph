@@ -25,7 +25,7 @@ Tests under `tests/integration/` receive `@pytest.mark.integration` automaticall
 `tests/units/` and `tests/integration/` mirror `src/pytest_astgraph/` down the directory tree:
 - Tests for `src/pytest_astgraph/domain/dependency_graph_domain_service.py` go in `tests/units/domain/test_dependency_graph_domain_service.py`.
 - Tests for `src/pytest_astgraph/domain/ast_parser.py` go in `tests/units/domain/test_ast_parser.py`.
-- Tests for `src/pytest_astgraph/application/services/project_scanner.py` go in `tests/units/application/services/test_project_scanner.py`.
+- Tests for `src/pytest_astgraph/application/queries/scan_project_query.py` go in `tests/units/application/queries/test_scan_project_query.py`.
 - Integration tests for `src/pytest_astgraph/presentation/cli.py` go in `tests/integration/presentation/test_cli.py`.
 
 Run the layout check to confirm placement:
