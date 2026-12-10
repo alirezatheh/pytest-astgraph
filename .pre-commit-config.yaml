@@ -110,7 +110,7 @@ repos:
         pass_filenames: false
         always_run: true
         additional_dependencies:
-          - pyyaml
+          - pyyaml==6.0.4
 
       - id: vscode-settings
         name: vscode-settings
@@ -119,7 +119,7 @@ repos:
         pass_filenames: false
         always_run: true
         additional_dependencies:
-          - pyyaml
+          - pyyaml==6.0.4
 
       - id: git-branch-name-guidelines
         name: git-branch-name-guidelines
