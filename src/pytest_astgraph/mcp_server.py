@@ -1,6 +1,4 @@
-"""Zero-dependency Model Context Protocol (MCP) stdio JSON-RPC 2.0 server."""
-
-from __future__ import annotations
+"""Zero-dependency MCP stdio JSON-RPC 2.0 server."""
 
 import json
 import sys
@@ -20,48 +18,65 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "select_affected_tests",
         "description": (
-            "Select pytest test files and test items impacted by git diff or explicit "
-            "changed files using a stateless unified AST graph of Python imports, "
-            "re-exports, and pytest conftest/fixtures."
+            "Select pytest test files and test items impacted by git diff or "
+            "explicit changed files using a stateless unified AST graph of "
+            "Python imports, re-exports, and pytest conftest/fixtures."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "repo_path": {
                     "type": "string",
-                    "description": "Absolute or relative path to the Python repository root.",
+                    "description": (
+                        "Absolute or relative path to the Python repository root."
+                    ),
                     "default": ".",
                 },
                 "diff_ref": {
                     "type": ["string", "null"],
-                    "description": "Optional git diff ref or range (e.g. 'origin/main', 'HEAD~1').",
+                    "description": (
+                        "Optional git diff ref or range (e.g. 'origin/main', 'HEAD~1')."
+                    ),
                     "default": None,
                 },
                 "changed_files": {
                     "type": ["array", "null"],
                     "items": {"type": "string"},
-                    "description": "Optional explicit list of repo-relative changed files (bypasses git diff).",
+                    "description": (
+                        "Optional explicit list of repo-relative changed files "
+                        "(bypasses git diff)."
+                    ),
                     "default": None,
                 },
                 "include_working_tree": {
                     "type": "boolean",
-                    "description": "Include staged, unstaged, and untracked working tree changes.",
+                    "description": (
+                        "Include staged, unstaged, and untracked working tree changes."
+                    ),
                     "default": True,
                 },
                 "explain": {
                     "type": "boolean",
-                    "description": "Include shortest AST dependency paths explaining why each test was selected.",
+                    "description": (
+                        "Include shortest AST dependency paths explaining why "
+                        "each test was selected."
+                    ),
                     "default": False,
                 },
                 "granularity": {
                     "type": "string",
                     "enum": ["item", "file"],
-                    "description": "Selection granularity: 'item' (pytest node IDs) or 'file'.",
+                    "description": (
+                        "Selection granularity: 'item' (pytest node IDs) or 'file'."
+                    ),
                     "default": "item",
                 },
                 "fail_open": {
                     "type": "boolean",
-                    "description": "Select full test suite when sentinel config or root conftest hooks change.",
+                    "description": (
+                        "Select full test suite when sentinel config or root "
+                        "conftest hooks change."
+                    ),
                     "default": True,
                 },
             },
@@ -71,16 +86,18 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "explain_test_impact",
         "description": (
-            "Explain why pytest tests are impacted by a set of changed files, returning "
-            "shortest dependency paths through source imports, package re-exports, and "
-            "conftest/fixture chains."
+            "Explain why pytest tests are impacted by a set of changed files, "
+            "returning shortest dependency paths through source imports, "
+            "package re-exports, and conftest/fixture chains."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "repo_path": {
                     "type": "string",
-                    "description": "Absolute or relative path to the Python repository root.",
+                    "description": (
+                        "Absolute or relative path to the Python repository root."
+                    ),
                     "default": ".",
                 },
                 "changed_files": {
@@ -90,7 +107,10 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "target": {
                     "type": ["string", "null"],
-                    "description": "Optional specific test file or pytest nodeid to explain; omit to explain all impacted tests.",
+                    "description": (
+                        "Optional specific test file or pytest nodeid to "
+                        "explain; omit to explain all impacted tests."
+                    ),
                     "default": None,
                 },
                 "granularity": {
@@ -111,7 +131,12 @@ def _jsonrpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+def _jsonrpc_error(
+    req_id: Any,
+    code: int,
+    message: str,
+    data: Any = None,
+) -> dict[str, Any]:
     err: dict[str, Any] = {"code": code, "message": message}
     if data is not None:
         err["data"] = data
@@ -136,7 +161,9 @@ def _tool_error(message: str) -> dict[str, Any]:
 def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
     repo_path = str(arguments.get("repo_path", "."))
     if not Path(repo_path).is_dir():
-        return _tool_error(f"Repository path does not exist or is not a directory: {repo_path}")
+        return _tool_error(
+            f"Repository path does not exist or is not a directory: {repo_path}"
+        )
 
     diff_ref = arguments.get("diff_ref")
     if diff_ref is not None and not isinstance(diff_ref, str):
@@ -144,9 +171,12 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
 
     changed_files = arguments.get("changed_files")
     if changed_files is not None and (
-        not isinstance(changed_files, list) or not all(isinstance(x, str) for x in changed_files)
+        not isinstance(changed_files, list)
+        or not all(isinstance(x, str) for x in changed_files)
     ):
-        return _tool_error("Invalid parameter: 'changed_files' must be an array of strings.")
+        return _tool_error(
+            "Invalid parameter: 'changed_files' must be an array of strings."
+        )
 
     include_working_tree = bool(arguments.get("include_working_tree", True))
     explain = bool(arguments.get("explain", False))
@@ -154,7 +184,9 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
     granularity_raw = str(arguments.get("granularity", "item"))
     if granularity_raw not in ("item", "file"):
         return _tool_error("Invalid parameter: 'granularity' must be 'item' or 'file'.")
-    granularity: Literal["item", "file"] = "file" if granularity_raw == "file" else "item"
+    granularity: Literal["item", "file"] = (
+        "file" if granularity_raw == "file" else "item"
+    )
 
     try:
         result = select_affected_tests(
@@ -175,11 +207,17 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
 def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
     repo_path = str(arguments.get("repo_path", "."))
     if not Path(repo_path).is_dir():
-        return _tool_error(f"Repository path does not exist or is not a directory: {repo_path}")
+        return _tool_error(
+            f"Repository path does not exist or is not a directory: {repo_path}"
+        )
 
     changed_files = arguments.get("changed_files")
-    if not isinstance(changed_files, list) or not all(isinstance(x, str) for x in changed_files):
-        return _tool_error("Invalid parameter: 'changed_files' must be an array of strings.")
+    if not isinstance(changed_files, list) or not all(
+        isinstance(x, str) for x in changed_files
+    ):
+        return _tool_error(
+            "Invalid parameter: 'changed_files' must be an array of strings."
+        )
 
     target = arguments.get("target")
     if target is not None and not isinstance(target, str):
@@ -188,7 +226,9 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
     granularity_raw = str(arguments.get("granularity", "item"))
     if granularity_raw not in ("item", "file"):
         return _tool_error("Invalid parameter: 'granularity' must be 'item' or 'file'.")
-    granularity: Literal["item", "file"] = "file" if granularity_raw == "file" else "item"
+    granularity: Literal["item", "file"] = (
+        "file" if granularity_raw == "file" else "item"
+    )
 
     if target is not None:
         index = parse_project(repo_path)
@@ -209,7 +249,7 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
                 if impacted
                 else f"{target} is not impacted by the changed files"
             ),
-            "path": [e.to_dict() for e in path],
+            "path": [edge.to_dict() for edge in path],
         }
         return _tool_success(payload)
 
@@ -224,9 +264,13 @@ def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
-    """Process a single JSON-RPC 2.0 request/notification dict.
+    """Process a single JSON-RPC 2.0 request or notification mapping.
 
-    Returns a JSON-RPC 2.0 response dict, or None for notifications.
+    Args:
+        message: Decoded JSON-RPC 2.0 payload dictionary.
+
+    Returns:
+        A JSON-RPC 2.0 response mapping, or `None` for notifications.
     """
     method = message.get("method")
     req_id = message.get("id")
@@ -235,7 +279,9 @@ def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(method, str):
         if is_notification:
             return None
-        return _jsonrpc_error(req_id, -32600, "Invalid Request: missing string 'method'")
+        return _jsonrpc_error(
+            req_id, -32600, "Invalid Request: missing string 'method'"
+        )
 
     params = message.get("params")
     if params is None:
@@ -249,7 +295,8 @@ def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
         requested_ver = params.get("protocolVersion")
         protocol_version = (
             requested_ver
-            if isinstance(requested_ver, str) and requested_ver in SUPPORTED_PROTOCOL_VERSIONS
+            if isinstance(requested_ver, str)
+            and requested_ver in SUPPORTED_PROTOCOL_VERSIONS
             else DEFAULT_PROTOCOL_VERSION
         )
         return _jsonrpc_result(
@@ -279,9 +326,13 @@ def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
         tool_name = params.get("name")
         arguments = params.get("arguments", {})
         if not isinstance(tool_name, str):
-            return _jsonrpc_error(req_id, -32602, "Invalid params: 'name' must be a string")
+            return _jsonrpc_error(
+                req_id, -32602, "Invalid params: 'name' must be a string"
+            )
         if not isinstance(arguments, dict):
-            return _jsonrpc_error(req_id, -32602, "Invalid params: 'arguments' must be an object")
+            return _jsonrpc_error(
+                req_id, -32602, "Invalid params: 'arguments' must be an object"
+            )
 
         if tool_name == "select_affected_tests":
             return _jsonrpc_result(req_id, _call_select_affected_tests(arguments))
@@ -298,7 +349,12 @@ def run_stdio_server(
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
 ) -> None:
-    """Run the newline-delimited JSON-RPC 2.0 MCP server loop over stdio."""
+    """Run the newline-delimited JSON-RPC 2.0 MCP server loop over stdio.
+
+    Args:
+        stdin: Optional input text stream; defaults to `sys.stdin`.
+        stdout: Optional output text stream; defaults to `sys.stdout`.
+    """
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
 
@@ -309,10 +365,14 @@ def run_stdio_server(
         try:
             payload = json.loads(line)
         except json.JSONDecodeError as exc:
-            response: dict[str, Any] | None = _jsonrpc_error(None, -32700, f"Parse error: {exc}")
+            response: dict[str, Any] | None = _jsonrpc_error(
+                None, -32700, f"Parse error: {exc}"
+            )
         else:
             if not isinstance(payload, dict):
-                response = _jsonrpc_error(None, -32600, "Invalid Request: expected JSON object")
+                response = _jsonrpc_error(
+                    None, -32600, "Invalid Request: expected JSON object"
+                )
             else:
                 response = handle_request(payload)
 

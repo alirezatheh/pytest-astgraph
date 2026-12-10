@@ -1,9 +1,9 @@
 """Git diff integration, safe fail-open rules, and test selection engine."""
 
-from __future__ import annotations
-
 import fnmatch
-import subprocess
+
+# Subprocess runs fixed git subcommands with argument lists and shell=False.
+import subprocess  # nosec B404
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -55,7 +55,18 @@ class FailOpenConfig:
         *,
         enabled: bool | None = None,
         fail_open_on_dynamic_imports: bool | None = None,
-    ) -> FailOpenConfig:
+    ) -> "FailOpenConfig":
+        """Build a `FailOpenConfig` from parsed `[tool.astgraph]` settings.
+
+        Args:
+            pyproject: Parsed `pyproject.toml` dictionary.
+            enabled: Optional override for enabling fail-open checks.
+            fail_open_on_dynamic_imports: Optional override for dynamic import
+                fail-open behavior.
+
+        Returns:
+            Resolved `FailOpenConfig` instance.
+        """
         tool = pyproject.get("tool", {})
         cfg = tool.get("astgraph", {}) if isinstance(tool, dict) else {}
         if not isinstance(cfg, dict):
@@ -63,7 +74,9 @@ class FailOpenConfig:
 
         base_enabled = bool(cfg.get("fail_open", True)) if enabled is None else enabled
         raw_sentinels = cfg.get("sentinel_patterns")
-        if isinstance(raw_sentinels, list) and all(isinstance(s, str) for s in raw_sentinels):
+        if isinstance(raw_sentinels, list) and all(
+            isinstance(s, str) for s in raw_sentinels
+        ):
             sentinels = tuple(raw_sentinels)
         else:
             extra = cfg.get("extra_sentinel_patterns", [])
@@ -112,17 +125,27 @@ class SelectionResult:
 
     @property
     def skipped_item_ratio(self) -> float:
+        """Return fraction of total test items skipped."""
         if self.total_test_items == 0:
             return 0.0
         return len(self.skipped_items) / self.total_test_items
 
     @property
     def skipped_file_ratio(self) -> float:
+        """Return fraction of total test files skipped."""
         if self.total_test_files == 0:
             return 0.0
         return len(self.skipped_files) / self.total_test_files
 
     def to_dict(self, *, include_explanations: bool = True) -> dict[str, Any]:
+        """Serialize this selection result to a JSON-compatible dictionary.
+
+        Args:
+            include_explanations: Whether to include dependency path entries.
+
+        Returns:
+            Dictionary representation of this selection result.
+        """
         payload: dict[str, Any] = {
             "repo_root": self.repo_root,
             "changed_files": self.changed_files,
@@ -145,7 +168,7 @@ class SelectionResult:
             payload["explanations"] = {
                 target: {
                     "summary": self.formatted_explanations.get(target, ""),
-                    "path": [e.to_dict() for e in edges],
+                    "path": [edge.to_dict() for edge in edges],
                 }
                 for target, edges in self.explanations.items()
             }
@@ -153,15 +176,21 @@ class SelectionResult:
 
 
 def _run_git(repo_root: Path, args: list[str]) -> str:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    # Controlled git subcommand invocation without shell interpolation.
+    try:
+        proc = subprocess.run(  # nosec B603 B607
+            ["git", *args],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise GitDiffError("git executable not found") from exc
     if proc.returncode != 0:
-        stderr = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        stderr = (
+            proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        )
         raise GitDiffError(f"git {' '.join(args)} failed: {stderr}")
     return proc.stdout
 
@@ -176,9 +205,13 @@ def _parse_name_status(output: str, git_prefix: str) -> list[str]:
         if len(parts) < 2:
             continue
         status = parts[0]
-        raw_paths = parts[1:3] if (status.startswith(("R", "C")) and len(parts) >= 3) else [parts[1]]
-        for p in raw_paths:
-            norm = p.replace("\\", "/")
+        raw_paths = (
+            parts[1:3]
+            if (status.startswith(("R", "C")) and len(parts) >= 3)
+            else [parts[1]]
+        )
+        for path_str in raw_paths:
+            norm = path_str.replace("\\", "/")
             if git_prefix:
                 if not norm.startswith(git_prefix):
                     continue
@@ -194,9 +227,20 @@ def get_changed_files(
     diff_ref: str | None = None,
     include_working_tree: bool = True,
 ) -> list[str]:
-    """Collect changed file paths (POSIX relative to `repo_root`) via git."""
+    """Collect changed file paths relative to `repo_root` via git.
+
+    Args:
+        repo_root: Path to the git repository or subdirectory root.
+        diff_ref: Optional git diff ref or commit range.
+        include_working_tree: Include staged, unstaged, and untracked files.
+
+    Returns:
+        Sorted list of POSIX paths relative to `repo_root`.
+    """
     root_path = Path(repo_root).resolve()
-    git_prefix = _run_git(root_path, ["rev-parse", "--show-prefix"]).strip().replace("\\", "/")
+    git_prefix = (
+        _run_git(root_path, ["rev-parse", "--show-prefix"]).strip().replace("\\", "/")
+    )
     if git_prefix and not git_prefix.endswith("/"):
         git_prefix += "/"
 
@@ -241,17 +285,17 @@ def _normalize_changed_paths(repo_root: Path, paths: Iterable[str]) -> list[str]
     out: list[str] = []
     seen: set[str] = set()
     for raw in paths:
-        s = raw.strip()
-        if not s:
+        stripped = raw.strip()
+        if not stripped:
             continue
-        p = Path(s)
-        if p.is_absolute():
+        candidate = Path(stripped)
+        if candidate.is_absolute():
             try:
-                norm = p.resolve().relative_to(repo_root).as_posix()
+                norm = candidate.resolve().relative_to(repo_root).as_posix()
             except ValueError:
                 continue
         else:
-            norm = p.as_posix().lstrip("./")
+            norm = candidate.as_posix().lstrip("./")
         if norm and norm not in seen:
             seen.add(norm)
             out.append(norm)
@@ -277,7 +321,7 @@ def _check_fail_open(
     graph: DependencyGraph,
     config: FailOpenConfig,
 ) -> str | None:
-    """Return a fallback reason if any fail-open sentinel rule triggers, else None."""
+    """Return a fallback reason if any fail-open rule triggers, else `None`."""
     if not config.enabled:
         return None
 
@@ -292,7 +336,9 @@ def _check_fail_open(
                 if mod is None:
                     return f"Root conftest.py deleted or unreadable: {rel_path}"
                 if mod.parse_error:
-                    return f"Root conftest.py parse error: {rel_path} ({mod.parse_error})"
+                    return (
+                        f"Root conftest.py parse error: {rel_path} ({mod.parse_error})"
+                    )
                 has_autouse = any(fx.autouse for fx in mod.fixtures)
                 if has_autouse or mod.pytest_hooks:
                     reasons: list[str] = []
@@ -301,12 +347,14 @@ def _check_fail_open(
                     if mod.pytest_hooks:
                         hooks = ", ".join(mod.pytest_hooks[:3])
                         reasons.append(f"pytest hooks ({hooks})")
-                    return f"Root conftest.py with {' and '.join(reasons)} changed: {rel_path}"
+                    joined = " and ".join(reasons)
+                    return f"Root conftest.py with {joined} changed: {rel_path}"
 
     if config.fail_open_on_dynamic_imports and graph.unresolved_dynamic_imports:
         first = graph.unresolved_dynamic_imports[0]
+        total_dyn = len(graph.unresolved_dynamic_imports)
         return (
-            f"Unresolved dynamic import detected ({len(graph.unresolved_dynamic_imports)} total, "
+            f"Unresolved dynamic import detected ({total_dyn} total, "
             f"e.g. {first.file}:{first.lineno} {first.kind})"
         )
 
@@ -317,12 +365,12 @@ def _find_deleted_module_dependents(
     deleted_rel_path: str,
     graph: DependencyGraph,
 ) -> list[str]:
-    """Find existing modules or test files referencing a deleted Python file."""
+    """Find modules or test files referencing a deleted Python file."""
     seeds: list[str] = []
     if not deleted_rel_path.endswith(".py"):
         return seeds
 
-    # If a conftest.py was deleted, impact all tests in its directory subtree
+    # If a conftest.py was deleted, impact all tests in its directory subtree.
     if Path(deleted_rel_path).name == "conftest.py":
         parent = Path(deleted_rel_path).parent.as_posix()
         prefix = "" if parent == "." else f"{parent}/"
@@ -331,7 +379,7 @@ def _find_deleted_module_dependents(
                 seeds.append(tf)
         return seeds
 
-    # Compute probable dotted module names for the deleted file
+    # Compute probable dotted module names for the deleted file.
     root = graph.index.root
     full_path = root / deleted_rel_path
     deleted_mod_names: set[str] = set()
@@ -343,7 +391,11 @@ def _find_deleted_module_dependents(
         parts = list(rel.parts)
         if not parts:
             continue
-        mod_parts = parts[:-1] if parts[-1] == "__init__.py" else [*parts[:-1], Path(parts[-1]).stem]
+        mod_parts = (
+            parts[:-1]
+            if parts[-1] == "__init__.py"
+            else [*parts[:-1], Path(parts[-1]).stem]
+        )
         if mod_parts and all(p.isidentifier() for p in mod_parts):
             deleted_mod_names.add(".".join(mod_parts))
 
@@ -377,7 +429,24 @@ def select_affected_tests(
     include_type_checking: bool = False,
     graph: DependencyGraph | None = None,
 ) -> SelectionResult:
-    """Build (or reuse) the AST dependency graph and select impacted pytest tests."""
+    """Build or reuse the AST graph and select impacted pytest tests.
+
+    Args:
+        repo_root: Path to the Python repository root.
+        diff_ref: Optional git diff ref or commit range.
+        changed_files: Optional explicit changed paths bypassing git.
+        include_working_tree: Include staged, unstaged, and untracked files.
+        granularity: Selection granularity (`item` or `file`).
+        explain: Compute shortest dependency paths for selected targets.
+        fail_open: Optional override for fail-open fallback rules.
+        fail_open_config: Optional explicit `FailOpenConfig` instance.
+        fail_open_on_dynamic_imports: Fail open on unresolved dynamic imports.
+        include_type_checking: Include imports inside `if TYPE_CHECKING:`.
+        graph: Optional pre-built `DependencyGraph` to reuse.
+
+    Returns:
+        `SelectionResult` containing selected/skipped tests and diagnostics.
+    """
     root_path = Path(repo_root).resolve()
 
     if graph is None:
@@ -401,7 +470,7 @@ def select_affected_tests(
     all_test_files = list(graph.all_test_files)
     all_test_items = list(graph.all_test_items)
 
-    # Resolve changed files
+    # Resolve changed files.
     git_error: str | None = None
     if changed_files is not None:
         resolved_changed = _normalize_changed_paths(root_path, changed_files)
@@ -425,8 +494,10 @@ def select_affected_tests(
             f"Dynamic import in {dyn.file}:{dyn.lineno} ({dyn.kind}: {dyn.snippet})"
         )
 
-    # Check fail-open triggers
-    fallback_reason = git_error or _check_fail_open(resolved_changed, graph, effective_config)
+    # Check fail-open triggers.
+    fallback_reason = git_error or _check_fail_open(
+        resolved_changed, graph, effective_config
+    )
     if fallback_reason is not None:
         select_ms = (time.perf_counter() - select_start) * 1000.0
         return SelectionResult(
@@ -447,7 +518,7 @@ def select_affected_tests(
             graph=graph,
         )
 
-    # Build BFS seeds from changed files (including deleted module dependents)
+    # Build BFS seeds from changed files, including deleted module dependents.
     seeds: list[str] = []
     for rel_path in resolved_changed:
         if rel_path in graph.node_kinds:
@@ -484,9 +555,13 @@ def select_affected_tests(
     explanations: dict[str, list[Edge]] = {}
     formatted_explanations: dict[str, str] = {}
     if explain:
-        targets = selected_files if granularity == "file" else (
-            selected_items
-            + [tf for tf in selected_files if not graph.test_file_to_items.get(tf)]
+        targets = (
+            selected_files
+            if granularity == "file"
+            else (
+                selected_items
+                + [tf for tf in selected_files if not graph.test_file_to_items.get(tf)]
+            )
         )
         for target in targets:
             if target in parent_map:
@@ -494,7 +569,7 @@ def select_affected_tests(
             elif target in seeds:
                 path = []
             else:
-                # For file granularity where only an item in the file was visited, find an item path
+                # For file granularity with an item hit, use that item path.
                 path = []
                 for item_id in graph.test_file_to_items.get(target, ()):
                     if item_id in parent_map:

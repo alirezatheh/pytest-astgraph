@@ -1,7 +1,5 @@
 """Entry point for `python -m pytest_astgraph`."""
 
-from __future__ import annotations
-
 import sys
 
 from pytest_astgraph.cli import main

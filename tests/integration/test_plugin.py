@@ -1,13 +1,9 @@
-"""End-to-end pytest plugin integration tests using pytest's `pytester` fixture."""
-
-from __future__ import annotations
+"""End-to-end pytest plugin integration tests using `pytester`."""
 
 import subprocess
 from pathlib import Path
 
 import pytest
-
-pytest_plugins = ["pytester"]
 
 
 def _create_project(pytester: pytest.Pytester) -> Path:
@@ -62,7 +58,10 @@ def test_constant():
     return root
 
 
-def test_plugin_selects_fixture_and_parametrized_tests(pytester: pytest.Pytester) -> None:
+def test_plugin_selects_fixture_and_parametrized_tests(
+    pytester: pytest.Pytester,
+) -> None:
+    """Plugin selects fixture consumers and prints explanations."""
     _create_project(pytester)
 
     result = pytester.runpytest(
@@ -70,6 +69,7 @@ def test_plugin_selects_fixture_and_parametrized_tests(pytester: pytest.Pytester
         "--astgraph-changed=src/shop/tax.py",
         "--astgraph-explain",
     )
+
     result.assert_outcomes(passed=2, deselected=2)
     stdout = result.stdout.str()
     assert "astgraph:" in stdout
@@ -78,17 +78,23 @@ def test_plugin_selects_fixture_and_parametrized_tests(pytester: pytest.Pytester
     assert "fixture: tax_fn in tests/conftest.py" in stdout
 
 
-def test_plugin_file_granularity_and_fail_open(pytester: pytest.Pytester) -> None:
-    _create_project(pytester)
+def test_plugin_file_granularity_fail_open_and_dynamic_warnings(
+    pytester: pytest.Pytester,
+) -> None:
+    """File granularity, fail-open toggle, and dynamic warnings work."""
+    root = _create_project(pytester)
+    (root / "src" / "shop" / "loader.py").write_text(
+        "import importlib\ndef load(n): return importlib.import_module(n)\n",
+        encoding="utf-8",
+    )
 
-    # File granularity runs all tests inside tests/test_shop.py
     result_file = pytester.runpytest(
         "--astgraph-changed=src/shop/shipping.py",
         "--astgraph-granularity=file",
     )
     result_file.assert_outcomes(passed=4)
+    assert "dynamic import warning" in result_file.stdout.str()
 
-    # Fail-open sentinel (pyproject.toml) runs all 4 tests
     result_fo = pytester.runpytest(
         "--astgraph-changed=pyproject.toml",
         "--astgraph-fail-open",
@@ -96,7 +102,13 @@ def test_plugin_file_granularity_and_fail_open(pytester: pytest.Pytester) -> Non
     result_fo.assert_outcomes(passed=4)
     assert "FAIL-OPEN" in result_fo.stdout.str()
 
-    # Disabling fail-open deselects all 4 tests for pyproject.toml
+    result_strict = pytester.runpytest(
+        "--astgraph-changed=src/shop/shipping.py",
+        "--astgraph-strict-dynamic",
+    )
+    result_strict.assert_outcomes(passed=4)
+    assert "FAIL-OPEN" in result_strict.stdout.str()
+
     result_no_fo = pytester.runpytest(
         "--astgraph-changed=pyproject.toml",
         "--no-astgraph-fail-open",
@@ -104,15 +116,31 @@ def test_plugin_file_granularity_and_fail_open(pytester: pytest.Pytester) -> Non
     result_no_fo.assert_outcomes(deselected=4)
 
 
-def test_plugin_with_real_git_diff(pytester: pytest.Pytester) -> None:
+def test_plugin_with_real_git_diff_and_empty_collection(
+    pytester: pytest.Pytester,
+) -> None:
+    """Plugin runs against real git diffs and handles zero collected items."""
     root = _create_project(pytester)
-    subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "init", "-b", "main"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "t@example.com"],
+        cwd=root,
+        check=True,
+    )
     subprocess.run(["git", "config", "user.name", "Tester"], cwd=root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
 
-    # Modify only shipping.py
     (root / "src" / "shop" / "shipping.py").write_text(
         "def ship_cost(weight: float) -> float:\n    return weight * 2.0 + 0.0\n",
         encoding="utf-8",
@@ -121,23 +149,45 @@ def test_plugin_with_real_git_diff(pytester: pytest.Pytester) -> None:
     result = pytester.runpytest("--astgraph-diff=HEAD")
     result.assert_outcomes(passed=1, deselected=3)
 
+    # Inactive by default when no --astgraph flags are passed.
+    result_inactive = pytester.runpytest()
+    result_inactive.assert_outcomes(passed=4)
 
-def test_plugin_preserves_inherited_test_methods(pytester: pytest.Pytester) -> None:
+    empty_dir = root / "empty_tests"
+    empty_dir.mkdir()
+    result_empty = pytester.runpytest(
+        "--astgraph-changed=src/shop/shipping.py",
+        str(empty_dir),
+    )
+    assert "Selected 0/0 collected tests" in result_empty.stdout.str()
+
+
+def test_plugin_preserves_inherited_and_outside_root_tests(
+    pytester: pytest.Pytester,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Inherited test methods and tests outside rootdir normalize cleanly."""
     root = pytester.path
     (root / "src" / "pkg").mkdir(parents=True)
     (root / "tests").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
-        '[tool.pytest.ini_options]\npythonpath = [".", "src"]\n', encoding="utf-8"
+        '[tool.pytest.ini_options]\npythonpath = [".", "src"]\n',
+        encoding="utf-8",
     )
     (root / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
     (root / "src" / "pkg" / "core.py").write_text("VAL = 7\n", encoding="utf-8")
-    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
     (root / "tests" / "base_suite.py").write_text(
-        "from pkg.core import VAL\nclass BaseCheck:\n    def test_inherited(self):\n        assert VAL == 7\n",
+        "from pkg.core import VAL\n"
+        "class BaseCheck:\n"
+        "    def test_inherited(self):\n"
+        "        assert VAL == 7\n",
         encoding="utf-8",
     )
     (root / "tests" / "test_child.py").write_text(
-        "from tests.base_suite import BaseCheck\nclass TestChild(BaseCheck):\n    def test_own(self):\n        assert True\n",
+        "from tests.base_suite import BaseCheck\n"
+        "class TestChild(BaseCheck):\n"
+        "    def test_own(self):\n"
+        "        assert True\n",
         encoding="utf-8",
     )
     (root / "tests" / "test_other.py").write_text(
@@ -146,5 +196,15 @@ def test_plugin_preserves_inherited_test_methods(pytester: pytest.Pytester) -> N
     )
 
     result = pytester.runpytest("--astgraph-changed=src/pkg/core.py")
-    # Both TestChild::test_own and TestChild::test_inherited must run; test_unrelated skipped
     result.assert_outcomes(passed=2, deselected=1)
+
+    outside_dir = tmp_path_factory.mktemp("outside_tests")
+    outside_test = outside_dir / "test_ext.py"
+    outside_test.write_text("def test_ext():\n    assert True\n", encoding="utf-8")
+
+    result_out = pytester.runpytest(
+        f"--rootdir={root}",
+        "--astgraph-changed=src/pkg/core.py",
+        str(outside_test),
+    )
+    result_out.assert_outcomes(deselected=1)

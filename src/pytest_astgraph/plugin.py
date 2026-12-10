@@ -1,25 +1,33 @@
-"""Pytest plugin entry point (`pytest11 = {astgraph = "pytest_astgraph.plugin"}`)."""
-
-from __future__ import annotations
+"""Pytest plugin entry point (`astgraph = "pytest_astgraph.plugin"`)."""
 
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from pytest_astgraph.selector import SelectionResult, select_affected_tests
+if TYPE_CHECKING:
+    from pytest_astgraph.selector import SelectionResult
 
 _PLUGIN_NAME = "_pytest_astgraph_session"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Register `--astgraph*` command-line options with pytest."""
-    group = parser.getgroup("astgraph", "AST source & fixture dependency impact selection")
+    """Register `--astgraph*` command-line options with pytest.
+
+    Args:
+        parser: Pytest option parser instance.
+    """
+    group = parser.getgroup(
+        "astgraph", "AST source & fixture dependency impact selection"
+    )
     group.addoption(
         "--astgraph",
         action="store_true",
         default=False,
-        help="Select only tests impacted by changed files using AST source and fixture graph.",
+        help=(
+            "Select only tests impacted by changed files using AST source "
+            "and fixture graph."
+        ),
     )
     group.addoption(
         "--astgraph-diff",
@@ -33,19 +41,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store",
         default=None,
         metavar="PATHS",
-        help="Comma-separated repo-relative changed file paths (bypasses git). Implies --astgraph.",
+        help=(
+            "Comma-separated repo-relative changed file paths "
+            "(bypasses git). Implies --astgraph."
+        ),
     )
     group.addoption(
         "--astgraph-no-working-tree",
         action="store_true",
         default=False,
-        help="Exclude unstaged/untracked working tree changes when using --astgraph-diff.",
+        help=(
+            "Exclude unstaged/untracked working tree changes when using "
+            "--astgraph-diff."
+        ),
     )
     group.addoption(
         "--astgraph-explain",
         action="store_true",
         default=False,
-        help="Print shortest AST dependency paths explaining why each test was selected.",
+        help=(
+            "Print shortest AST dependency paths explaining why each test was selected."
+        ),
     )
     group.addoption(
         "--astgraph-granularity",
@@ -59,7 +75,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         dest="astgraph_fail_open",
         default=True,
-        help="Run all tests when sentinel config files or root conftest hooks change (default).",
+        help=(
+            "Run all tests when sentinel config files or root conftest "
+            "hooks change (default)."
+        ),
     )
     group.addoption(
         "--no-astgraph-fail-open",
@@ -76,19 +95,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Initialize AST graph selection session plugin when enabled."""
+    """Initialize AST graph selection session plugin when enabled.
+
+    Args:
+        config: Active pytest configuration object.
+    """
     diff_ref: str | None = config.getoption("astgraph_diff")
     changed_csv: str | None = config.getoption("astgraph_changed")
     enabled: bool = bool(config.getoption("astgraph") or diff_ref or changed_csv)
     if not enabled:
         return
 
+    from pytest_astgraph.selector import select_affected_tests
+
     changed_list: list[str] | None = None
     if changed_csv is not None:
         changed_list = [p.strip() for p in changed_csv.split(",") if p.strip()]
 
     granularity_raw = str(config.getoption("astgraph_granularity"))
-    granularity: Literal["item", "file"] = "file" if granularity_raw == "file" else "item"
+    granularity: Literal["item", "file"] = (
+        "file" if granularity_raw == "file" else "item"
+    )
     explain: bool = bool(config.getoption("astgraph_explain"))
     fail_open: bool = bool(config.getoption("astgraph_fail_open"))
     strict_dynamic: bool = bool(config.getoption("astgraph_strict_dynamic"))
@@ -116,19 +143,24 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    """Unregister the session plugin when pytest tears down.
+
+    Args:
+        config: Active pytest configuration object.
+    """
     plugin = config.pluginmanager.get_plugin(_PLUGIN_NAME)
     if plugin is not None:
         config.pluginmanager.unregister(plugin)
 
 
 class _AstGraphSessionPlugin:
-    """Session-scoped pytest plugin applying SelectionResult during collection."""
+    """Session-scoped plugin applying `SelectionResult` during collection."""
 
     def __init__(
         self,
         *,
         root_path: Path,
-        result: SelectionResult,
+        result: "SelectionResult",
         diff_ref: str | None,
         explain: bool,
     ) -> None:
@@ -141,6 +173,14 @@ class _AstGraphSessionPlugin:
         self.collected_deselected: int = 0
 
     def pytest_report_header(self, config: pytest.Config) -> list[str]:
+        """Emit impact selection header lines at pytest startup.
+
+        Args:
+            config: Active pytest configuration object.
+
+        Returns:
+            Header lines to display in the pytest banner.
+        """
         res = self.result
         total_ms = res.parse_time_ms + res.select_time_ms
         source_desc = f"diff: {self.diff_ref}" if self.diff_ref else "working tree"
@@ -152,9 +192,10 @@ class _AstGraphSessionPlugin:
             )
         else:
             lines.append(
-                f"astgraph: {len(res.selected_items)}/{res.total_test_items} static test items "
-                f"impacted across {len(res.selected_files)}/{res.total_test_files} files "
-                f"in {total_ms:.1f}ms [{source_desc}, {len(res.changed_files)} changed file(s)]"
+                f"astgraph: {len(res.selected_items)}/{res.total_test_items} "
+                f"static test items impacted across {len(res.selected_files)}/"
+                f"{res.total_test_files} files in {total_ms:.1f}ms "
+                f"[{source_desc}, {len(res.changed_files)} changed file(s)]"
             )
         if res.warnings:
             lines.append(
@@ -168,6 +209,13 @@ class _AstGraphSessionPlugin:
         config: pytest.Config,
         items: list[pytest.Item],
     ) -> None:
+        """Deselect pytest items unaffected by the changed files.
+
+        Args:
+            session: Active pytest session.
+            config: Active pytest configuration object.
+            items: Collected pytest items modified in place.
+        """
         self.collected_total = len(items)
         if self.result.fallback_triggered:
             self.collected_selected = len(items)
@@ -177,7 +225,9 @@ class _AstGraphSessionPlugin:
         selected_items_set = set(self.result.selected_items)
         selected_files_set = set(self.result.selected_files)
         known_static_items = (
-            set(self.result.graph.all_test_items) if self.result.graph is not None else set()
+            set(self.result.graph.all_test_items)
+            if self.result.graph is not None
+            else set()
         )
 
         selected: list[pytest.Item] = []
@@ -190,7 +240,7 @@ class _AstGraphSessionPlugin:
             elif base_nodeid in known_static_items:
                 keep = base_nodeid in selected_items_set
             else:
-                # Inherited or dynamically generated item: fall back safely to file-level match
+                # Inherited or dynamic item falls back to file-level match.
                 keep = rel_file in selected_files_set
 
             if keep:
@@ -211,12 +261,19 @@ class _AstGraphSessionPlugin:
         exitstatus: int,
         config: pytest.Config,
     ) -> None:
+        """Print selection summary and optional explanations after tests run.
+
+        Args:
+            terminalreporter: Pytest terminal reporter instance.
+            exitstatus: Pytest exit status code.
+            config: Active pytest configuration object.
+        """
         res = self.result
         terminalreporter.section("astgraph summary", sep="-")
         if res.fallback_triggered:
             terminalreporter.write_line(
-                f"Fail-open triggered: ran all {self.collected_selected} collected tests "
-                f"({res.fallback_reason})"
+                f"Fail-open triggered: ran all {self.collected_selected} "
+                f"collected tests ({res.fallback_reason})"
             )
             return
 
@@ -226,8 +283,8 @@ class _AstGraphSessionPlugin:
             else 0.0
         )
         terminalreporter.write_line(
-            f"Selected {self.collected_selected}/{self.collected_total} collected tests "
-            f"({self.collected_deselected} skipped, {pct:.1f}% reduction) "
+            f"Selected {self.collected_selected}/{self.collected_total} collected "
+            f"tests ({self.collected_deselected} skipped, {pct:.1f}% reduction) "
             f"[parse: {res.parse_time_ms:.1f}ms, select: {res.select_time_ms:.1f}ms]"
         )
 
@@ -237,13 +294,13 @@ class _AstGraphSessionPlugin:
                 terminalreporter.write_line(f"  * {target}: {chain}")
 
     def _normalize_item_ids(self, item: pytest.Item) -> tuple[str, str]:
-        """Compute (repo_relative_posix_file, base_nodeid_without_params) for a pytest Item."""
+        """Compute repo-relative POSIX path and base node ID for `item`."""
         raw_nodeid = item.nodeid.split("[", 1)[0]
         parts = raw_nodeid.split("::")
         try:
             item_path = Path(str(item.path)).resolve()
             rel_file = item_path.relative_to(self.root_path).as_posix()
-        except Exception:
+        except (OSError, ValueError):
             rel_file = parts[0].replace("\\", "/")
 
         base_nodeid = "::".join([rel_file, *parts[1:]]) if len(parts) > 1 else rel_file

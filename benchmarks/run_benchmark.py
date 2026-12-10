@@ -1,24 +1,36 @@
-"""Reproducible benchmarks for pytest-astgraph on synthetic multi-package repos and real OSS git history."""
+"""Reproducible benchmarks for `pytest-astgraph` on synthetic and git repos."""
 
-from __future__ import annotations
-
-import argparse
 import json
 import shutil
 import statistics
-import subprocess
+
+# Subprocess runs fixed git subcommands with argument lists and shell=False.
+import subprocess  # nosec B404
 import time
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+import typer
 
 from pytest_astgraph.graph import build_graph
 from pytest_astgraph.parser import parse_project
 from pytest_astgraph.selector import select_affected_tests
 
 
+class BenchmarkMode(str, Enum):
+    """Supported benchmark execution modes."""
+
+    SYNTHETIC = "synthetic"
+    GIT = "git"
+    BOTH = "both"
+
+
 @dataclass
 class CommitEval:
+    """Evaluation metrics for a single historical git commit replay."""
+
     commit: str
     subject: str
     changed_non_test: list[str]
@@ -35,8 +47,16 @@ class CommitEval:
     parse_build_ms: float
 
 
+app = typer.Typer(
+    name="run-benchmark",
+    help="Run `pytest-astgraph` benchmarks on synthetic or git repositories.",
+    add_completion=False,
+)
+
+
 def _run_git(cwd: Path, *args: str) -> str:
-    proc = subprocess.run(
+    # Fixed git subcommand invocation with shell=False.
+    proc = subprocess.run(  # nosec B603 B607
         ["git", *args],
         cwd=cwd,
         capture_output=True,
@@ -48,7 +68,9 @@ def _run_git(cwd: Path, *args: str) -> str:
 
 def _is_test_file(rel: str) -> bool:
     name = Path(rel).name
-    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+    return name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
 
 
 def _is_source_or_conftest(rel: str) -> bool:
@@ -64,7 +86,17 @@ def benchmark_git_repo(
     max_scan: int = 400,
     fail_open: bool = True,
 ) -> dict[str, Any]:
-    """Replay historical commits touching both source/conftest and test files."""
+    """Replay historical commits touching source/conftest and test files.
+
+    Args:
+        repo_path: Path to the local git repository to benchmark.
+        num_commits: Maximum number of matching commits to evaluate.
+        max_scan: Maximum number of recent non-merge commits to inspect.
+        fail_open: Enable fail-open sentinel rules during replay.
+
+    Returns:
+        Aggregated benchmark metrics and per-commit evaluation rows.
+    """
     repo = repo_path.resolve()
     orig_head = _run_git(repo, "rev-parse", "HEAD").strip()
 
@@ -150,26 +182,26 @@ def benchmark_git_repo(
         "commits_evaluated": len(evals),
         "fallback_commits": len(evals) - len(non_fallback),
         "total_files_in_head": len(parse_project(repo).modules),
-        "median_cold_parse_build_ms": round(
-            statistics.median(e.parse_build_ms for e in evals), 2
-        )
-        if evals
-        else 0.0,
-        "median_skipped_item_pct": round(
-            statistics.median(e.skipped_item_pct for e in evals), 1
-        )
-        if evals
-        else 0.0,
-        "median_skipped_file_pct": round(
-            statistics.median(e.skipped_file_pct for e in evals), 1
-        )
-        if evals
-        else 0.0,
-        "median_skipped_item_pct_non_fallback": round(
-            statistics.median(e.skipped_item_pct for e in non_fallback), 1
-        )
-        if non_fallback
-        else 0.0,
+        "median_cold_parse_build_ms": (
+            round(statistics.median(e.parse_build_ms for e in evals), 2)
+            if evals
+            else 0.0
+        ),
+        "median_skipped_item_pct": (
+            round(statistics.median(e.skipped_item_pct for e in evals), 1)
+            if evals
+            else 0.0
+        ),
+        "median_skipped_file_pct": (
+            round(statistics.median(e.skipped_file_pct for e in evals), 1)
+            if evals
+            else 0.0
+        ),
+        "median_skipped_item_pct_non_fallback": (
+            round(statistics.median(e.skipped_item_pct for e in non_fallback), 1)
+            if non_fallback
+            else 0.0
+        ),
         "ground_truth_test_files": total_gt,
         "matched_ground_truth_test_files": total_matched,
         "recall_pct": round(recall_pct, 2),
@@ -193,25 +225,43 @@ def benchmark_git_repo(
 
 
 def _write(root: Path, rel: str, content: str) -> None:
-    p = root / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content, encoding="utf-8")
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
 
 
 def benchmark_synthetic_monorepo(workdir: Path) -> dict[str, Any]:
-    """Build a realistic multi-package fixture repo (80+ modules, 48 test files, 192 tests) and benchmark 20 scenarios."""
+    """Build a synthetic multi-package fixture repo and benchmark 20 scenarios.
+
+    Args:
+        workdir: Directory where the temporary synthetic repository is created.
+
+    Returns:
+        Aggregated timing, reduction, recall, and per-scenario benchmark data.
+    """
     repo = workdir / "synthetic_monorepo"
     if repo.exists():
         shutil.rmtree(repo)
     repo.mkdir(parents=True)
 
-    domains = ["billing", "orders", "inventory", "shipping", "accounts", "analytics"]
+    domains = [
+        "billing",
+        "orders",
+        "inventory",
+        "shipping",
+        "accounts",
+        "analytics",
+    ]
     _write(repo, "pyproject.toml", '[project]\nname = "acme-platform"\n')
-    _write(repo, "src/shared/__init__.py", "from .config import Settings\nfrom .clock import now_ts\n")
+    _write(
+        repo,
+        "src/shared/__init__.py",
+        "from .config import Settings\nfrom .clock import now_ts\n",
+    )
     _write(repo, "src/shared/config.py", "class Settings:\n    currency = 'USD'\n")
     _write(repo, "src/shared/clock.py", "def now_ts() -> int:\n    return 1700000000\n")
 
-    # Root conftest with regular shared fixtures (non-autouse)
+    # Root conftest with regular shared fixtures (non-autouse).
     _write(
         repo,
         "tests/conftest.py",
@@ -230,7 +280,7 @@ def clock_fn():
     )
 
     for domain in domains:
-        # 10 modules per domain + barrel __init__.py
+        # Ten modules per domain plus a barrel __init__.py.
         reexports: list[str] = []
         for idx in range(10):
             mod_name = f"mod_{idx}"
@@ -253,18 +303,25 @@ def clock_fn():
                     f"    def run(self) -> int:\n        return {idx}\n"
                 )
             else:
-                body = f"class {cls_name}:\n    def run(self) -> int:\n        return {idx}\n"
+                body = (
+                    f"class {cls_name}:\n"
+                    f"    def run(self) -> int:\n        return {idx}\n"
+                )
             _write(repo, f"src/{domain}/{mod_name}.py", body)
 
         _write(repo, f"src/{domain}/__init__.py", "\n".join(reexports) + "\n")
 
-        # Domain-scoped conftest.py with fixture chain + autouse on mod_8
+        # Domain-scoped conftest.py with fixture chain and autouse on mod_8.
         _write(
             repo,
             f"tests/{domain}/conftest.py",
             f"""
 import pytest
-from {domain} import {domain.title()}Service2, {domain.title()}Service4, {domain.title()}Service8
+from {domain} import (
+    {domain.title()}Service2,
+    {domain.title()}Service4,
+    {domain.title()}Service8,
+)
 
 @pytest.fixture
 def {domain}_core(app_settings):
@@ -280,7 +337,7 @@ def {domain}_audit():
 """,
         )
 
-        # 8 test files per domain, 4 test items each = 32 test items per domain (192 total)
+        # Eight test files per domain, four test items each (192 total).
         for t_idx in range(8):
             svc_cls = f"{domain.title()}Service{t_idx}"
             _write(
@@ -305,7 +362,7 @@ def test_{domain}_{t_idx}_clock(clock_fn):
 """,
             )
 
-    # Measure cold parse + graph build across 5 runs (take median)
+    # Measure cold parse and graph build across 5 runs (take median).
     cold_times: list[float] = []
     graph = None
     for _ in range(5):
@@ -313,40 +370,106 @@ def test_{domain}_{t_idx}_clock(clock_fn):
         idx_obj = parse_project(repo)
         graph = build_graph(idx_obj)
         cold_times.append((time.perf_counter() - t0) * 1000.0)
-    assert graph is not None
+    if graph is None:
+        raise RuntimeError("Failed to build synthetic benchmark graph.")
 
-    # 20 realistic change scenarios with known ground-truth expected test files
+    # Twenty realistic change scenarios with known expected test files.
     scenarios: list[tuple[str, list[str], set[str]]] = [
-        # Direct leaf module edits (re-exported via barrel __init__.py)
-        ("billing leaf mod_6", ["src/billing/mod_6.py"], {"tests/billing/test_billing_6.py", "tests/billing/test_billing_7.py"}),
-        ("orders leaf mod_7", ["src/orders/mod_7.py"], {"tests/orders/test_orders_7.py"}),
-        ("inventory leaf mod_5", ["src/inventory/mod_5.py"], {"tests/inventory/test_inventory_5.py"}),
+        (
+            "billing leaf mod_6",
+            ["src/billing/mod_6.py"],
+            {"tests/billing/test_billing_6.py", "tests/billing/test_billing_7.py"},
+        ),
+        (
+            "orders leaf mod_7",
+            ["src/orders/mod_7.py"],
+            {"tests/orders/test_orders_7.py"},
+        ),
+        (
+            "inventory leaf mod_5",
+            ["src/inventory/mod_5.py"],
+            {"tests/inventory/test_inventory_5.py"},
+        ),
         ("shipping leaf mod_9", ["src/shipping/mod_9.py"], set()),
-        ("accounts leaf mod_3", ["src/accounts/mod_3.py"], {"tests/accounts/test_accounts_3.py"}),
-        ("analytics leaf mod_1", ["src/analytics/mod_1.py"], {"tests/analytics/test_analytics_1.py"}),
-        # Transitive 2-hop source import edits
-        ("billing mod_0 -> mod_1", ["src/billing/mod_0.py"], {"tests/billing/test_billing_0.py", "tests/billing/test_billing_1.py"}),
-        ("orders mod_6 -> mod_7", ["src/orders/mod_6.py"], {"tests/orders/test_orders_6.py", "tests/orders/test_orders_7.py"}),
-        # Conftest fixture-chain edits (invisible to source-only tools!)
-        ("billing fixture-chain mod_2 -> billing_core -> billing_client", ["src/billing/mod_2.py"], {f"tests/billing/test_billing_{i}.py" for i in range(8)}),
-        ("orders fixture mod_4 -> orders_client", ["src/orders/mod_4.py"], {f"tests/orders/test_orders_{i}.py" for i in range(8)}),
-        ("inventory fixture mod_2", ["src/inventory/mod_2.py"], {f"tests/inventory/test_inventory_{i}.py" for i in range(8)}),
-        ("shipping fixture mod_4", ["src/shipping/mod_4.py"], {f"tests/shipping/test_shipping_{i}.py" for i in range(8)}),
-        # Scoped autouse fixture edits (affects only that domain's 8 test files, not the other 40!)
-        ("accounts autouse mod_8", ["src/accounts/mod_8.py"], {f"tests/accounts/test_accounts_{i}.py" for i in range(8)}),
-        ("analytics autouse mod_8", ["src/analytics/mod_8.py"], {f"tests/analytics/test_analytics_{i}.py" for i in range(8)}),
-        # Shared fixture leaf (clock.py -> clock_fn -> 1 test per file across 48 files)
-        ("shared clock fixture", ["src/shared/clock.py"], {f"tests/{d}/test_{d}_{i}.py" for d in domains for i in range(8)}),
-        # Direct conftest edit (non-root)
-        ("shipping conftest edit", ["tests/shipping/conftest.py"], {f"tests/shipping/test_shipping_{i}.py" for i in range(8)}),
-        # Direct single test file edit
-        ("single test file edit", ["tests/billing/test_billing_3.py"], {"tests/billing/test_billing_3.py"}),
-        # Multi-file change across 2 domains
-        ("billing + shipping leaves", ["src/billing/mod_7.py", "src/shipping/mod_5.py"], {"tests/billing/test_billing_7.py", "tests/shipping/test_shipping_5.py"}),
-        # Docs-only change (0 tests)
+        (
+            "accounts leaf mod_3",
+            ["src/accounts/mod_3.py"],
+            {"tests/accounts/test_accounts_3.py"},
+        ),
+        (
+            "analytics leaf mod_1",
+            ["src/analytics/mod_1.py"],
+            {"tests/analytics/test_analytics_1.py"},
+        ),
+        (
+            "billing mod_0 -> mod_1",
+            ["src/billing/mod_0.py"],
+            {"tests/billing/test_billing_0.py", "tests/billing/test_billing_1.py"},
+        ),
+        (
+            "orders mod_6 -> mod_7",
+            ["src/orders/mod_6.py"],
+            {"tests/orders/test_orders_6.py", "tests/orders/test_orders_7.py"},
+        ),
+        (
+            "billing fixture-chain mod_2 -> billing_core -> billing_client",
+            ["src/billing/mod_2.py"],
+            {f"tests/billing/test_billing_{i}.py" for i in range(8)},
+        ),
+        (
+            "orders fixture mod_4 -> orders_client",
+            ["src/orders/mod_4.py"],
+            {f"tests/orders/test_orders_{i}.py" for i in range(8)},
+        ),
+        (
+            "inventory fixture mod_2",
+            ["src/inventory/mod_2.py"],
+            {f"tests/inventory/test_inventory_{i}.py" for i in range(8)},
+        ),
+        (
+            "shipping fixture mod_4",
+            ["src/shipping/mod_4.py"],
+            {f"tests/shipping/test_shipping_{i}.py" for i in range(8)},
+        ),
+        (
+            "accounts autouse mod_8",
+            ["src/accounts/mod_8.py"],
+            {f"tests/accounts/test_accounts_{i}.py" for i in range(8)},
+        ),
+        (
+            "analytics autouse mod_8",
+            ["src/analytics/mod_8.py"],
+            {f"tests/analytics/test_analytics_{i}.py" for i in range(8)},
+        ),
+        (
+            "shared clock fixture",
+            ["src/shared/clock.py"],
+            {f"tests/{d}/test_{d}_{i}.py" for d in domains for i in range(8)},
+        ),
+        (
+            "shipping conftest edit",
+            ["tests/shipping/conftest.py"],
+            {f"tests/shipping/test_shipping_{i}.py" for i in range(8)},
+        ),
+        (
+            "single test file edit",
+            ["tests/billing/test_billing_3.py"],
+            {"tests/billing/test_billing_3.py"},
+        ),
+        (
+            "billing + shipping leaves",
+            ["src/billing/mod_7.py", "src/shipping/mod_5.py"],
+            {
+                "tests/billing/test_billing_7.py",
+                "tests/shipping/test_shipping_5.py",
+            },
+        ),
         ("docs only", ["README.md"], set()),
-        # Sentinel config edit (fail-open -> all 48 test files)
-        ("pyproject.toml sentinel", ["pyproject.toml"], {f"tests/{d}/test_{d}_{i}.py" for d in domains for i in range(8)}),
+        (
+            "pyproject.toml sentinel",
+            ["pyproject.toml"],
+            {f"tests/{d}/test_{d}_{i}.py" for d in domains for i in range(8)},
+        ),
     ]
 
     item_skips: list[float] = []
@@ -398,89 +521,136 @@ def test_{domain}_{t_idx}_clock(clock_fn):
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Run pytest-astgraph benchmarks.")
-    parser.add_argument(
-        "--mode",
-        choices=("synthetic", "git", "both"),
-        default="synthetic",
-        help="Benchmark mode (default: synthetic).",
-    )
-    parser.add_argument("--repo", default=None, help="Path to an existing local git repo to replay.")
-    parser.add_argument("--clone", default=None, help="Git URL to shallow-clone into --workdir and replay.")
-    parser.add_argument("--commits", type=int, default=20, help="Number of historical commits to evaluate.")
-    parser.add_argument(
-        "--workdir",
-        default=".bench_repos",
-        help="Scratch directory relative to cwd for synthetic/cloned repos (cleaned unless --keep).",
-    )
-    parser.add_argument("--keep", action="store_true", help="Keep scratch repos after benchmarking.")
-    parser.add_argument("--json", action="store_true", help="Emit JSON results.")
-    args = parser.parse_args()
+@app.command()
+def run(
+    mode: Annotated[
+        BenchmarkMode,
+        typer.Option("--mode", help="Benchmark mode (synthetic, git, or both)."),
+    ] = BenchmarkMode.SYNTHETIC,
+    repo: Annotated[
+        str | None,
+        typer.Option("--repo", help="Path to an existing local git repo to replay."),
+    ] = None,
+    clone: Annotated[
+        str | None,
+        typer.Option(
+            "--clone",
+            help="Git URL to shallow-clone into --workdir and replay.",
+        ),
+    ] = None,
+    commits: Annotated[
+        int,
+        typer.Option("--commits", help="Number of historical commits to evaluate."),
+    ] = 20,
+    workdir: Annotated[
+        str,
+        typer.Option(
+            "--workdir",
+            help=(
+                "Scratch directory relative to cwd for synthetic/cloned repos "
+                "(cleaned unless --keep)."
+            ),
+        ),
+    ] = ".bench_repos",
+    keep: Annotated[
+        bool,
+        typer.Option("--keep", help="Keep scratch repos after benchmarking."),
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit JSON results."),
+    ] = False,
+) -> None:
+    """Execute synthetic and/or historical git repository benchmarks.
 
-    workdir = Path(args.workdir).resolve()
-    workdir.mkdir(parents=True, exist_ok=True)
+    Args:
+        mode: Benchmark mode (`synthetic`, `git`, or `both`).
+        repo: Optional local git repository path to replay.
+        clone: Optional git URL to shallow-clone and replay.
+        commits: Number of matching historical commits to replay.
+        workdir: Scratch directory for synthetic or cloned repositories.
+        keep: Retain scratch repositories after completion.
+        as_json: Emit machine-readable JSON output.
+    """
+    workdir_path = Path(workdir).resolve()
+    workdir_path.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
     created_paths: list[Path] = []
 
     try:
-        if args.mode in ("synthetic", "both"):
-            syn_res = benchmark_synthetic_monorepo(workdir)
+        if mode in (BenchmarkMode.SYNTHETIC, BenchmarkMode.BOTH):
+            syn_res = benchmark_synthetic_monorepo(workdir_path)
             results["synthetic"] = syn_res
-            created_paths.append(workdir / "synthetic_monorepo")
+            created_paths.append(workdir_path / "synthetic_monorepo")
 
-        if args.mode in ("git", "both") or args.repo or args.clone:
-            if args.clone:
-                clone_name = args.clone.rstrip("/").split("/")[-1].removesuffix(".git")
-                target_repo = workdir / clone_name
+        if mode in (BenchmarkMode.GIT, BenchmarkMode.BOTH) or repo or clone:
+            if clone:
+                clone_name = clone.rstrip("/").split("/")[-1].removesuffix(".git")
+                target_repo = workdir_path / clone_name
                 if target_repo.exists():
                     shutil.rmtree(target_repo)
-                subprocess.run(
-                    ["git", "clone", "--depth", "300", args.clone, str(target_repo)],
+                # Shallow clone of user-requested git URL without shell.
+                subprocess.run(  # nosec B603 B607
+                    ["git", "clone", "--depth", "300", clone, str(target_repo)],
                     check=True,
                     capture_output=True,
                     text=True,
                 )
                 created_paths.append(target_repo)
-                results[clone_name] = benchmark_git_repo(target_repo, num_commits=args.commits)
-            elif args.repo:
-                target_repo = Path(args.repo).resolve()
-                results[target_repo.name] = benchmark_git_repo(target_repo, num_commits=args.commits)
+                results[clone_name] = benchmark_git_repo(
+                    target_repo, num_commits=commits
+                )
+            elif repo:
+                target_repo = Path(repo).resolve()
+                results[target_repo.name] = benchmark_git_repo(
+                    target_repo, num_commits=commits
+                )
     finally:
-        if not args.keep:
-            for p in created_paths:
-                if p.exists():
-                    shutil.rmtree(p, ignore_errors=True)
-            if workdir.exists() and not any(workdir.iterdir()):
-                workdir.rmdir()
+        if not keep:
+            for path in created_paths:
+                if path.exists():
+                    shutil.rmtree(path, ignore_errors=True)
+            if workdir_path.exists() and not any(workdir_path.iterdir()):
+                workdir_path.rmdir()
 
-    if args.json:
+    if as_json:
         print(json.dumps(results, indent=2))
-    else:
-        for name, data in results.items():
-            print(f"\n=== Benchmark: {name} ===")
-            print(
-                f"Cold parse+graph: {data['median_cold_parse_build_ms']} ms | "
-                f"Median skipped items: {data['median_skipped_item_pct']}% | "
-                f"Median skipped files: {data['median_skipped_file_pct']}% | "
-                f"Recall: {data['recall_pct']}%"
-            )
-            if "commits" in data:
-                for c in data["commits"]:
-                    miss_str = f" MISSED={c['missed']}" if c["missed"] else ""
-                    fb_str = " [FAIL-OPEN]" if c["fallback"] else ""
-                    print(
-                        f"  {c['commit']} | items {c['selected_items']} ({c['skipped_item_pct']}% skipped) "
-                        f"| {c['parse_build_ms']}ms{fb_str}{miss_str} | {c['subject']}"
-                    )
-            if "scenario_details" in data:
-                for row in data["scenario_details"]:
-                    miss_str = f" MISSED={row['missed']}" if row["missed"] else ""
-                    fb_str = " [FAIL-OPEN]" if row["fallback"] else ""
-                    print(
-                        f"  {row['scenario']:<55} | items {row['selected_items']:<8} "
-                        f"({row['skipped_item_pct']:>5.1f}% skipped){fb_str}{miss_str}"
-                    )
+        return
+
+    for name, data in results.items():
+        print(f"\n=== Benchmark: {name} ===")
+        print(
+            f"Cold parse+graph: {data['median_cold_parse_build_ms']} ms | "
+            f"Median skipped items: {data['median_skipped_item_pct']}% | "
+            f"Median skipped files: {data['median_skipped_file_pct']}% | "
+            f"Recall: {data['recall_pct']}%"
+        )
+        if "commits" in data:
+            for commit in data["commits"]:
+                miss_str = f" MISSED={commit['missed']}" if commit["missed"] else ""
+                fb_str = " [FAIL-OPEN]" if commit["fallback"] else ""
+                print(
+                    f"  {commit['commit']} | items {commit['selected_items']} "
+                    f"({commit['skipped_item_pct']}% skipped) "
+                    f"| {commit['parse_build_ms']}ms{fb_str}{miss_str} "
+                    f"| {commit['subject']}"
+                )
+        if "scenario_details" in data:
+            for row in data["scenario_details"]:
+                miss_str = f" MISSED={row['missed']}" if row["missed"] else ""
+                fb_str = " [FAIL-OPEN]" if row["fallback"] else ""
+                print(
+                    f"  {row['scenario']:<55} | items {row['selected_items']:<8} "
+                    f"({row['skipped_item_pct']:>5.1f}% skipped){fb_str}{miss_str}"
+                )
+
+
+def main() -> int:
+    """Run the benchmark CLI and return its numeric exit status."""
+    try:
+        app(prog_name="run-benchmark")
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
     return 0
 
 

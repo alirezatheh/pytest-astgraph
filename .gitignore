@@ -10,7 +10,18 @@ venv/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-.coverage
+.coverage*
 htmlcov/
 .bench_repos/
 .DS_Store
+
+# Generated agent and editor customization files
+AGENTS.md
+CLAUDE.md
+.github/copilot-instructions.md
+.github/prompts/
+.github/skills/
+.github/agents/
+.claude/
+.cursor/
+.vscode/settings.json

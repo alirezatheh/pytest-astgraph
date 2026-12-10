@@ -39,14 +39,24 @@ classifiers = [
 ]
 dependencies = [
     "pytest>=7.0",
+    "typer>=0.12",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.0",
-    "ruff>=0.6.0",
-    "mypy>=1.10",
+    "bandit>=1.9.0",
+    "black==26.3.1",
     "build>=1.0",
+    "flake8>=7.3.0",
+    "flake8-annotations>=3.3.1",
+    "flake8-docstrings>=1.7.0",
+    "isort>=8.0.1",
+    "markdown-it-py>=3.0.0",
+    "mypy>=1.10",
+    "pre-commit>=4.0.0",
+    "pytest>=7.0",
+    "pytest-cov>=5.0.0",
+    "pyyaml>=6.0",
 ]
 
 [project.urls]
@@ -68,16 +78,18 @@ pytest_astgraph = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --import-mode=importlib"
 
-[tool.ruff]
-target-version = "py310"
-line-length = 100
-src = ["src", "tests", "benchmarks"]
+[tool.coverage.run]
+branch = true
+source = ["src/pytest_astgraph"]
 
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "W", "RUF"]
-ignore = ["E501"]
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "^\\s*if TYPE_CHECKING:",
+]
 
 [tool.mypy]
 python_version = "3.10"

@@ -1,6 +1,4 @@
-"""Unified directed dependency graph connecting Python modules, fixtures, and pytest tests."""
-
-from __future__ import annotations
+"""Unified directed dependency graph for Python modules and pytest tests."""
 
 from collections import deque
 from collections.abc import Iterable
@@ -31,7 +29,7 @@ class NodeKind(str, Enum):
 
 
 class EdgeKind(str, Enum):
-    """Relationship kind between a dependency (source) and its dependent (target)."""
+    """Relationship kind between a dependency and its dependent."""
 
     IMPORTS = "imports"
     REEXPORTS = "reexports"
@@ -50,7 +48,7 @@ class EdgeKind(str, Enum):
 
 @dataclass(frozen=True)
 class Edge:
-    """Directed impact edge: a change to `source` impacts `target`."""
+    """Directed impact edge where changes to `source` impact `target`."""
 
     source: str
     target: str
@@ -58,6 +56,7 @@ class Edge:
     detail: str = ""
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize this edge to a dictionary."""
         return {
             "source": self.source,
             "target": self.target,
@@ -68,7 +67,7 @@ class Edge:
 
 @dataclass
 class DependencyGraph:
-    """Directed dependency graph with BFS reachability and shortest-path explanations."""
+    """Directed dependency graph with BFS reachability and explanations."""
 
     index: ProjectIndex
     node_kinds: dict[str, NodeKind] = field(default_factory=dict)
@@ -77,14 +76,36 @@ class DependencyGraph:
     fixture_defs: dict[str, FixtureDef] = field(default_factory=dict)
     test_file_to_items: dict[str, list[str]] = field(default_factory=dict)
     unresolved_dynamic_imports: list[DynamicImportRef] = field(default_factory=list)
-    _edge_keys: set[tuple[str, str, EdgeKind, str]] = field(default_factory=set, repr=False)
+    _edge_keys: set[tuple[str, str, EdgeKind, str]] = field(
+        default_factory=set, repr=False
+    )
 
     def add_node(self, node_id: str, kind: NodeKind) -> None:
+        """Register `node_id` with its `kind` in the graph.
+
+        Args:
+            node_id: Unique node identifier.
+            kind: Category for `node_id`.
+        """
         self.node_kinds[node_id] = kind
         self.dependents.setdefault(node_id, [])
         self.dependencies.setdefault(node_id, [])
 
-    def add_edge(self, source: str, target: str, kind: EdgeKind, detail: str = "") -> None:
+    def add_edge(
+        self,
+        source: str,
+        target: str,
+        kind: EdgeKind,
+        detail: str = "",
+    ) -> None:
+        """Add a deduplicated directed impact edge from `source` to `target`.
+
+        Args:
+            source: Upstream dependency node identifier.
+            target: Downstream dependent node identifier.
+            kind: Relationship category.
+            detail: Optional descriptive metadata for path explanations.
+        """
         if source == target:
             return
         key = (source, target, kind, detail)
@@ -97,10 +118,12 @@ class DependencyGraph:
 
     @property
     def all_test_files(self) -> tuple[str, ...]:
+        """Return sorted test file paths indexed in the project."""
         return self.index.test_files
 
     @property
     def all_test_items(self) -> tuple[str, ...]:
+        """Return sorted pytest node IDs for all indexed test items."""
         items = [
             node_id
             for node_id, kind in self.node_kinds.items()
@@ -114,9 +137,11 @@ class DependencyGraph:
     ) -> tuple[set[str], dict[str, Edge]]:
         """Run multi-source BFS forward along impact edges.
 
+        Args:
+            changed_nodes: Seed node identifiers that changed.
+
         Returns:
-            (visited_nodes, parent_edge_map) where `parent_edge_map[node]` is the
-            shortest-path incoming edge from the changed set.
+            Tuple of visited nodes and shortest-path incoming parent edges.
         """
         seeds = [n for n in changed_nodes if n in self.node_kinds]
         visited: set[str] = set(seeds)
@@ -135,7 +160,15 @@ class DependencyGraph:
         return visited, parent
 
     def reconstruct_path(self, target: str, parent: dict[str, Edge]) -> list[Edge]:
-        """Reconstruct shortest path of Edges leading to `target` from a BFS parent map."""
+        """Reconstruct shortest edge path leading to `target` from `parent`.
+
+        Args:
+            target: Destination node identifier.
+            parent: Incoming edge map produced by `impacted_from`.
+
+        Returns:
+            Ordered list of edges from seed node to `target`.
+        """
         path: list[Edge] = []
         cur = target
         seen: set[str] = {cur}
@@ -154,11 +187,15 @@ class DependencyGraph:
         target: str,
         changed_files: Iterable[str] | None = None,
     ) -> list[Edge]:
-        """Explain why `target` (test item or test file) is impacted by `changed_files`.
+        """Explain why `target` is impacted by `changed_files`.
 
-        If `changed_files` is provided, returns the shortest impact path from any
-        changed file to `target` (empty list if not impacted or target itself changed
-        directly with 0 hops).
+        Args:
+            target: Test item or test file node identifier.
+            changed_files: Changed file paths to trace forward from.
+
+        Returns:
+            Shortest impact edge path to `target`, or empty list if direct or
+            unaffected.
         """
         if changed_files is None:
             return []
@@ -171,10 +208,14 @@ class DependencyGraph:
         return self.reconstruct_path(target, parent)
 
     def upstream_dependencies(self, target: str) -> dict[str, list[Edge]]:
-        """Collect all upstream source/conftest/fixture nodes that `target` depends on.
+        """Collect upstream source, conftest, and fixture nodes for `target`.
 
-        Returns a map from each upstream source/conftest/fixture node to the shortest
-        forward impact path from that upstream node to `target`.
+        Args:
+            target: Node identifier to walk backward from.
+
+        Returns:
+            Mapping from upstream node ID to shortest forward edge path to
+            `target`.
         """
         if target not in self.node_kinds:
             return {}
@@ -201,27 +242,34 @@ class DependencyGraph:
                 cur = node
                 seen: set[str] = {cur}
                 while cur in child_edge:
-                    e = child_edge[cur]
-                    path.append(e)
-                    if e.target in seen:
+                    edge = child_edge[cur]
+                    path.append(edge)
+                    if edge.target in seen:
                         break
-                    seen.add(e.target)
-                    cur = e.target
+                    seen.add(edge.target)
+                    cur = edge.target
                 result[node] = path
         return result
 
     def format_path(self, edges: list[Edge], target: str | None = None) -> str:
-        """Render an impact path as a human-readable arrow chain."""
+        """Render an impact path as a human-readable arrow chain.
+
+        Args:
+            edges: Sequence of edges along the impact path.
+            target: Optional fallback label when `edges` is empty.
+
+        Returns:
+            Formatted dependency chain string.
+        """
         if not edges:
             return f"{target} (directly modified)" if target else ""
 
-        # Collapse synthetic package_closure hops and redundant defines_fixture/contains hops
         parts: list[str] = []
         first_src = _display_node(edges[0].source)
         parts.append(first_src)
 
         for edge in edges:
-            # Skip internal `pkg/__init__.py -> closure:pkg/__init__.py` hop
+            # Skip internal `pkg/__init__.py -> closure:pkg/__init__.py` hop.
             if (
                 edge.kind == EdgeKind.PACKAGE_INIT
                 and edge.target == f"closure:{edge.source}"
@@ -234,7 +282,7 @@ class DependencyGraph:
         return "".join(parts)
 
     def stats(self) -> dict[str, Any]:
-        """Compute summary statistics about the graph."""
+        """Compute summary statistics about nodes, edges, and parse errors."""
         kind_counts: dict[str, int] = {}
         for kind in self.node_kinds.values():
             kind_counts[kind.value] = kind_counts.get(kind.value, 0) + 1
@@ -329,9 +377,7 @@ def _format_edge_label(edge: Edge, fixture_defs: dict[str, FixtureDef]) -> str:
         prefix = (
             "autouse fixture"
             if edge.kind == EdgeKind.TEST_AUTOUSE_FIXTURE
-            else "usefixtures"
-            if edge.kind == EdgeKind.TEST_USEFIXTURES
-            else "fixture"
+            else "usefixtures" if edge.kind == EdgeKind.TEST_USEFIXTURES else "fixture"
         )
         if fx is not None:
             return f"{prefix}: {fx.name} in {fx.file}"
@@ -357,7 +403,7 @@ def _parent_dir(rel_path: str) -> str:
 
 
 def _ancestor_dirs(dir_path: str) -> list[str]:
-    """Return ancestor directories from repo root ('') down to `dir_path` inclusive."""
+    """Return ancestor directories from repo root down to `dir_path`."""
     if not dir_path:
         return [""]
     parts = dir_path.split("/")
@@ -370,7 +416,9 @@ def _ancestor_dirs(dir_path: str) -> list[str]:
 class _GraphBuilder:
     """Constructs a unified DependencyGraph from a ProjectIndex."""
 
-    def __init__(self, index: ProjectIndex, include_type_checking: bool = False) -> None:
+    def __init__(
+        self, index: ProjectIndex, include_type_checking: bool = False
+    ) -> None:
         self.index = index
         self.include_type_checking = include_type_checking
         self.graph = DependencyGraph(index=index)
@@ -381,6 +429,7 @@ class _GraphBuilder:
         ] = {}
 
     def build(self) -> DependencyGraph:
+        """Construct and wire all nodes and edges in the dependency graph."""
         # 1. Register all file, closure, fixture, and test item nodes
         for rel_path, mod in self.index.modules.items():
             if mod.is_conftest:
@@ -442,7 +491,7 @@ class _GraphBuilder:
                 # Also wire per-fixture imports for plugin modules
                 self._wire_fixture_bearing_module(pmod, already_wired_as_source=True)
 
-        # Resolve conftest directory fixture scopes & wire fixture-to-fixture chains
+        # Resolve conftest directory fixture scopes and fixture chains.
         dir_fixture_scopes: dict[str, dict[str, list[tuple[str, FixtureDef]]]] = {}
 
         def _get_dir_scope(dir_path: str) -> dict[str, list[tuple[str, FixtureDef]]]:
@@ -453,21 +502,25 @@ class _GraphBuilder:
                 cf = conftest_by_dir.get(anc)
                 if cf is None:
                     continue
-                # Plugins declared in this conftest first
+                # Plugins declared in this conftest first.
                 for pfile in self._resolve_pytest_plugins(cf):
-                    self.graph.add_edge(pfile, cf.rel_path, EdgeKind.CONFTEST_PLUGIN, pfile)
+                    self.graph.add_edge(
+                        pfile, cf.rel_path, EdgeKind.CONFTEST_PLUGIN, pfile
+                    )
                     pmod = self.index.modules[pfile]
                     for fx in pmod.fixtures:
                         if fx.class_name is None:
-                            scope.setdefault(fx.name, []).append((_fixture_node(fx), fx))
-                # Fixtures declared directly in this conftest override plugins
+                            scope.setdefault(fx.name, []).append(
+                                (_fixture_node(fx), fx)
+                            )
+                # Fixtures declared directly in this conftest override plugins.
                 for fx in cf.fixtures:
                     if fx.class_name is None:
                         scope.setdefault(fx.name, []).append((_fixture_node(fx), fx))
             dir_fixture_scopes[dir_path] = scope
             return scope
 
-        # Wire fixture-to-fixture dependencies for every conftest & plugin fixture
+        # Wire fixture-to-fixture edges for conftest and plugin fixtures.
         wired_fixture_deps: set[str] = set()
         for rel_path in self.index.conftest_files:
             cf = self.index.modules[rel_path]
@@ -482,19 +535,26 @@ class _GraphBuilder:
                 if fx.class_name is None:
                     self._wire_fixture_params(fx, scope, wired_fixture_deps)
 
-        # 4. Wire test files, test-local fixtures, conftest scoping, autouse, and test items
+        # 4. Wire test files, local fixtures, conftest scopes, and test items.
         for tf_path in self.index.test_files:
             tmod = self.index.modules[tf_path]
             tdir = _parent_dir(tf_path)
             base_scope = _clone_scope(_get_dir_scope(tdir))
 
-            # Connect conftest files in ancestor dirs that have hooks or top-level code
+            # Connect ancestor conftest files with hooks or module-level code.
             for anc in _ancestor_dirs(tdir):
                 anc_cf = conftest_by_dir.get(anc)
                 if anc_cf is not None and (
-                    anc_cf.pytest_hooks or anc_cf.module_level_used_names or anc_cf.parse_error
+                    anc_cf.pytest_hooks
+                    or anc_cf.module_level_used_names
+                    or anc_cf.parse_error
                 ):
-                    self.graph.add_edge(anc_cf.rel_path, tf_path, EdgeKind.CONFTEST_SCOPE, anc_cf.rel_path)
+                    self.graph.add_edge(
+                        anc_cf.rel_path,
+                        tf_path,
+                        EdgeKind.CONFTEST_SCOPE,
+                        anc_cf.rel_path,
+                    )
 
             # Layer test-file pytest_plugins
             for pfile in self._resolve_pytest_plugins(tmod):
@@ -502,7 +562,9 @@ class _GraphBuilder:
                 pmod = self.index.modules[pfile]
                 for fx in pmod.fixtures:
                     if fx.class_name is None:
-                        base_scope.setdefault(fx.name, []).append((_fixture_node(fx), fx))
+                        base_scope.setdefault(fx.name, []).append(
+                            (_fixture_node(fx), fx)
+                        )
 
             # Layer module-level fixtures defined in test file
             for fx in tmod.fixtures:
@@ -515,7 +577,7 @@ class _GraphBuilder:
         return self.graph
 
     def _resolve_pytest_plugins(self, mod: ModuleInfo) -> list[str]:
-        """Recursively resolve `pytest_plugins` entries to repo-relative files."""
+        """Resolve `pytest_plugins` entries recursively to repo paths."""
         resolved: list[str] = []
         visited: set[str] = set()
         queue: deque[str] = deque(mod.pytest_plugins)
@@ -555,7 +617,9 @@ class _GraphBuilder:
             for stack in scope.values():
                 dep_node = _lookup_fixture_in_stack(stack, exclude_node=fnode)
                 if dep_node is not None:
-                    self.graph.add_edge(dep_node, fnode, EdgeKind.FIXTURE_PARAM, "dynamic")
+                    self.graph.add_edge(
+                        dep_node, fnode, EdgeKind.FIXTURE_PARAM, "dynamic"
+                    )
 
     def _wire_fixture_bearing_module(
         self,
@@ -563,11 +627,12 @@ class _GraphBuilder:
         *,
         already_wired_as_source: bool = False,
     ) -> None:
-        """Wire top-level imports selectively to individual fixtures and module-level code."""
+        """Wire top-level imports to fixtures and module-level code."""
         top_imports = [
             imp
             for imp in mod.imports
-            if imp.scope == "module" and (self.include_type_checking or not imp.in_type_checking)
+            if imp.scope == "module"
+            and (self.include_type_checking or not imp.in_type_checking)
         ]
         binding_map = _build_binding_map(top_imports)
         referenced_bindings: set[str] = set()
@@ -598,10 +663,12 @@ class _GraphBuilder:
             for patch in fx.patch_targets:
                 self._wire_patch_ref(patch, fnode)
 
-        # 2. Module-level code, pytest hooks, wildcard/unreferenced imports -> file node
+        # 2. Module-level code, hooks, and unreferenced imports -> file node.
         if not already_wired_as_source:
             mod_seed_names = set(mod.module_level_used_names)
-            mod_seed_attrs: dict[str, frozenset[str]] = dict(mod.module_level_used_attrs)
+            mod_seed_attrs: dict[str, frozenset[str]] = dict(
+                mod.module_level_used_attrs
+            )
             for hook_name in mod.pytest_hooks:
                 mod_seed_names.add(hook_name)
             exp_mod_names, exp_mod_attrs = self._expand_names(
@@ -618,11 +685,13 @@ class _GraphBuilder:
                 edge_kind=EdgeKind.IMPORTS,
             )
 
-            # Wildcard and unreferenced side-effect top-level imports wire to file node
+            # Wire wildcard and unreferenced top-level imports to file node.
             for imp in top_imports:
                 is_wildcard = "*" in imp.names
                 locals_in_imp = {local for _, local in imp.aliases if local != "*"}
-                if is_wildcard or (locals_in_imp and not (locals_in_imp & referenced_bindings)):
+                if is_wildcard or (
+                    locals_in_imp and not (locals_in_imp & referenced_bindings)
+                ):
                     self._wire_import_ref(
                         mod,
                         imp,
@@ -650,16 +719,17 @@ class _GraphBuilder:
         base_scope: dict[str, list[tuple[str, FixtureDef]]],
         wired_fixture_deps: set[str],
     ) -> None:
-        """Wire a test file's imports, local fixtures, autouse fixtures, and test items."""
+        """Wire a test file's imports, local fixtures, autouse, and items."""
         top_imports = [
             imp
             for imp in tmod.imports
-            if imp.scope == "module" and (self.include_type_checking or not imp.in_type_checking)
+            if imp.scope == "module"
+            and (self.include_type_checking or not imp.in_type_checking)
         ]
         binding_map = _build_binding_map(top_imports)
         referenced_bindings: set[str] = set()
 
-        # If test file has no statically discovered test items (e.g. dynamic generation or parse error),
+        # Without static test items (dynamic generation or parse error),
         # wire all imports and autouse fixtures to the test file itself.
         if not tmod.test_items:
             self._wire_module_all_imports(tmod, tmod.rel_path)
@@ -678,7 +748,9 @@ class _GraphBuilder:
         class_scopes: dict[str, dict[str, list[tuple[str, FixtureDef]]]] = {}
         for fx in tmod.fixtures:
             fnode = _fixture_node(fx)
-            exp_names, exp_attrs = self._expand_names(tmod, fx.used_names, fx.used_attrs)
+            exp_names, exp_attrs = self._expand_names(
+                tmod, fx.used_names, fx.used_attrs
+            )
             referenced_bindings.update(exp_names & binding_map.keys())
             self._wire_selected_bindings(
                 mod=tmod,
@@ -702,19 +774,31 @@ class _GraphBuilder:
                 self._wire_patch_ref(patch, fnode)
 
             if fx.class_name is not None:
-                cscope = class_scopes.setdefault(fx.class_name, _clone_scope(base_scope))
+                cscope = class_scopes.setdefault(
+                    fx.class_name, _clone_scope(base_scope)
+                )
                 cscope.setdefault(fx.name, []).append((fnode, fx))
 
         for fx in tmod.fixtures:
-            active = class_scopes.get(fx.class_name, base_scope) if fx.class_name is not None else base_scope
+            active = (
+                class_scopes.get(fx.class_name, base_scope)
+                if fx.class_name is not None
+                else base_scope
+            )
             self._wire_fixture_params(fx, active, wired_fixture_deps)
 
         # 2. Wire each test item
         for item in tmod.test_items:
-            item_scope = class_scopes.get(item.class_name, base_scope) if item.class_name else base_scope
+            item_scope = (
+                class_scopes.get(item.class_name, base_scope)
+                if item.class_name
+                else base_scope
+            )
 
-            # Imports used by this test item (transitively through intra-file helpers/constants)
-            exp_names, exp_attrs = self._expand_names(tmod, item.used_names, item.used_attrs)
+            # Imports used by this item (including intra-file helpers).
+            exp_names, exp_attrs = self._expand_names(
+                tmod, item.used_names, item.used_attrs
+            )
             referenced_bindings.update(exp_names & binding_map.keys())
             self._wire_selected_bindings(
                 mod=tmod,
@@ -751,10 +835,10 @@ class _GraphBuilder:
                 )
                 self.graph.add_edge(fnode, item.nodeid, kind, f"{fx.name} in {fx.file}")
 
-            # Autouse fixtures in scope
+            # Autouse fixtures in scope.
             for stack in item_scope.values():
-                # Check all active autouse fixtures in stack (in pytest, outer autouse runs
-                # unless shadowed by a same-named inner fixture)
+                # Outer autouse applies unless shadowed by a same-named inner
+                # fixture.
                 top_node, top_fx = stack[-1]
                 if top_fx.autouse:
                     self.graph.add_edge(
@@ -764,7 +848,7 @@ class _GraphBuilder:
                         f"{top_fx.name} in {top_fx.file}",
                     )
 
-            # Dynamic request.getfixturevalue(var) -> conservatively depend on all in-scope fixtures
+            # Dynamic getfixturevalue(var) depends on all in-scope fixtures.
             if item.has_dynamic_getfixturevalue:
                 for stack in item_scope.values():
                     top_node, top_fx = stack[-1]
@@ -775,7 +859,7 @@ class _GraphBuilder:
                         f"dynamic:{top_fx.name} in {top_fx.file}",
                     )
 
-        # 3. Module-level code, pytest hooks, wildcard/unreferenced imports -> test file node
+        # 3. Module-level code, hooks, and unreferenced imports -> file node.
         mod_seed_names = set(tmod.module_level_used_names)
         for hook_name in tmod.pytest_hooks:
             mod_seed_names.add(hook_name)
@@ -795,7 +879,9 @@ class _GraphBuilder:
         for imp in top_imports:
             is_wildcard = "*" in imp.names
             locals_in_imp = {local for _, local in imp.aliases if local != "*"}
-            if is_wildcard or (locals_in_imp and not (locals_in_imp & referenced_bindings)):
+            if is_wildcard or (
+                locals_in_imp and not (locals_in_imp & referenced_bindings)
+            ):
                 self._wire_import_ref(
                     tmod,
                     imp,
@@ -818,7 +904,7 @@ class _GraphBuilder:
                 self._wire_patch_ref(patch, tmod.rel_path)
 
     def _wire_module_all_imports(self, mod: ModuleInfo, target_node: str) -> None:
-        """Wire all runtime imports, literal dynamic imports, and patch targets of `mod`."""
+        """Wire runtime imports, dynamic imports, and patches of `mod`."""
         for imp in mod.imports:
             if not self.include_type_checking and imp.in_type_checking:
                 continue
@@ -900,32 +986,46 @@ class _GraphBuilder:
                 self.graph.add_edge(resolved_file, target_node, edge_kind, imp.module)
                 return
 
-            # Package __init__.py imported directly (`import pkg` or `import pkg as p`)
+            # Package __init__.py imported directly (`import pkg`).
             self.graph.add_edge(resolved_file, target_node, edge_kind, imp.module)
-            local_name = imp.aliases[0][1] if imp.aliases else imp.module.split(".", 1)[0]
-            # For dotted `import pkg.sub`, local_name is `pkg`, not `pkg.sub`
+            local_name = (
+                imp.aliases[0][1] if imp.aliases else imp.module.split(".", 1)[0]
+            )
+            # For dotted `import pkg.sub`, local_name is `pkg`, not `pkg.sub`.
             if "." in imp.module and local_name == imp.module.split(".", 1)[0]:
-                self.graph.add_edge(_closure_node(resolved_file), target_node, edge_kind, imp.module)
+                self.graph.add_edge(
+                    _closure_node(resolved_file), target_node, edge_kind, imp.module
+                )
                 return
 
             attrs = used_attrs.get(local_name, frozenset())
             if local_name in bare_names or not attrs:
-                self.graph.add_edge(_closure_node(resolved_file), target_node, edge_kind, imp.module)
+                self.graph.add_edge(
+                    _closure_node(resolved_file), target_node, edge_kind, imp.module
+                )
                 return
 
-            # Narrow attribute-only access through package __init__.py re-exports
+            # Narrow attribute-only access through __init__.py re-exports.
             needs_full_closure = False
             for attr in attrs:
-                status, leaf_file, via = self._resolve_symbol_in_module(resolved_file, attr)
+                status, leaf_file, via = self._resolve_symbol_in_module(
+                    resolved_file, attr
+                )
                 if status == "reexport":
                     detail = f"{attr} via {via[0]}" if via else attr
-                    self.graph.add_edge(leaf_file, target_node, EdgeKind.REEXPORTS, detail)
+                    self.graph.add_edge(
+                        leaf_file, target_node, EdgeKind.REEXPORTS, detail
+                    )
                 elif status == "submodule":
-                    self.graph.add_edge(leaf_file, target_node, edge_kind, f"{imp.module}.{attr}")
+                    self.graph.add_edge(
+                        leaf_file, target_node, edge_kind, f"{imp.module}.{attr}"
+                    )
                 else:
                     needs_full_closure = True
             if needs_full_closure:
-                self.graph.add_edge(_closure_node(resolved_file), target_node, edge_kind, imp.module)
+                self.graph.add_edge(
+                    _closure_node(resolved_file), target_node, edge_kind, imp.module
+                )
             return
 
         # `from <base> import <names...>`
@@ -936,36 +1036,58 @@ class _GraphBuilder:
             if orig == "*":
                 if base_file is not None:
                     bmod = self.index.modules[base_file]
-                    src = _closure_node(base_file) if bmod.is_package_init else base_file
-                    self.graph.add_edge(src, target_node, edge_kind, f"{base_dotted or '.'}.*")
+                    src = (
+                        _closure_node(base_file) if bmod.is_package_init else base_file
+                    )
+                    self.graph.add_edge(
+                        src, target_node, edge_kind, f"{base_dotted or '.'}.*"
+                    )
                 continue
 
-            # Check if `base.orig` is itself a submodule file (e.g. `from billing import tax` or `from . import tax`)
+            # Check whether `base.orig` is a submodule file.
             sub_file = self._resolve_submodule(mod, imp, base_dotted, orig)
             if base_file is not None:
                 bmod = self.index.modules[base_file]
                 if bmod.is_package_init:
-                    # Editing __init__.py itself always affects importers of the package
-                    self.graph.add_edge(base_file, target_node, EdgeKind.PACKAGE_INIT, orig)
-                    status, leaf_file, via = self._resolve_symbol_in_module(base_file, orig)
+                    # Direct __init__.py edits always impact package importers.
+                    self.graph.add_edge(
+                        base_file, target_node, EdgeKind.PACKAGE_INIT, orig
+                    )
+                    status, leaf_file, via = self._resolve_symbol_in_module(
+                        base_file, orig
+                    )
                     if status == "reexport":
                         detail = f"{orig} via {via[0]}" if via else orig
-                        self.graph.add_edge(leaf_file, target_node, EdgeKind.REEXPORTS, detail)
-                        if leaf_file != base_file and self.index.modules[leaf_file].is_package_init:
+                        self.graph.add_edge(
+                            leaf_file, target_node, EdgeKind.REEXPORTS, detail
+                        )
+                        if (
+                            leaf_file != base_file
+                            and self.index.modules[leaf_file].is_package_init
+                        ):
                             self.graph.add_edge(
-                                _closure_node(leaf_file), target_node, EdgeKind.REEXPORTS, detail
+                                _closure_node(leaf_file),
+                                target_node,
+                                EdgeKind.REEXPORTS,
+                                detail,
                             )
                         continue
                     if status == "submodule":
-                        self.graph.add_edge(leaf_file, target_node, edge_kind, f"{base_dotted}.{orig}")
+                        self.graph.add_edge(
+                            leaf_file, target_node, edge_kind, f"{base_dotted}.{orig}"
+                        )
                         continue
-                    # Symbol defined directly in __init__.py or unknown -> full package closure
-                    self.graph.add_edge(_closure_node(base_file), target_node, edge_kind, orig)
+                    # Symbol defined in __init__.py or unknown -> full closure.
+                    self.graph.add_edge(
+                        _closure_node(base_file), target_node, edge_kind, orig
+                    )
                     continue
 
-                # Regular non-__init__.py module: check if it purely re-exports `orig`
+                # Regular module: check if it purely re-exports `orig`.
                 if orig in bmod.reexport_bindings and orig not in bmod.defined_names:
-                    status, leaf_file, via = self._resolve_symbol_in_module(base_file, orig)
+                    status, leaf_file, via = self._resolve_symbol_in_module(
+                        base_file, orig
+                    )
                     self.graph.add_edge(base_file, target_node, edge_kind, orig)
                     if status == "reexport" and leaf_file != base_file:
                         self.graph.add_edge(
@@ -978,11 +1100,13 @@ class _GraphBuilder:
 
                 self.graph.add_edge(base_file, target_node, edge_kind, orig)
             elif sub_file is not None:
-                # Namespace package or bare `from . import sibling` where parent has no __init__.py
+                # Namespace package or relative sibling without __init__.py.
                 smod = self.index.modules[sub_file]
                 self.graph.add_edge(sub_file, target_node, edge_kind, orig)
                 if smod.is_package_init:
-                    self.graph.add_edge(_closure_node(sub_file), target_node, edge_kind, orig)
+                    self.graph.add_edge(
+                        _closure_node(sub_file), target_node, edge_kind, orig
+                    )
 
     def _wire_ancestor_inits(self, dotted_module: str, target_node: str) -> None:
         parts = dotted_module.split(".")
@@ -990,7 +1114,9 @@ class _GraphBuilder:
             parent_dotted = ".".join(parts[:i])
             pfile = self.index.module_to_file.get(parent_dotted)
             if pfile is not None and self.index.modules[pfile].is_package_init:
-                self.graph.add_edge(pfile, target_node, EdgeKind.PACKAGE_INIT, parent_dotted)
+                self.graph.add_edge(
+                    pfile, target_node, EdgeKind.PACKAGE_INIT, parent_dotted
+                )
 
     def _wire_dotted_module(
         self,
@@ -1009,7 +1135,7 @@ class _GraphBuilder:
 
     def _wire_patch_ref(self, patch: PatchRef, target_node: str) -> None:
         parts = patch.target.split(".")
-        # Try longest module prefix (e.g. `billing.tax.compute_tax` -> `billing.tax`)
+        # Match longest module prefix (e.g. `pkg.mod.sym` -> `pkg.mod`).
         for i in range(len(parts), 0, -1):
             candidate = ".".join(parts[:i])
             pfile = self.index.module_to_file.get(candidate)
@@ -1019,27 +1145,36 @@ class _GraphBuilder:
                 if pmod.is_package_init and i < len(parts):
                     sym = parts[i]
                     status, leaf_file, _via = self._resolve_symbol_in_module(pfile, sym)
-                    self.graph.add_edge(pfile, target_node, EdgeKind.PATCH_TARGET, patch.target)
+                    self.graph.add_edge(
+                        pfile, target_node, EdgeKind.PATCH_TARGET, patch.target
+                    )
                     if status in ("reexport", "submodule"):
                         self.graph.add_edge(
                             leaf_file, target_node, EdgeKind.PATCH_TARGET, patch.target
                         )
                     else:
                         self.graph.add_edge(
-                            _closure_node(pfile), target_node, EdgeKind.PATCH_TARGET, patch.target
+                            _closure_node(pfile),
+                            target_node,
+                            EdgeKind.PATCH_TARGET,
+                            patch.target,
                         )
                 else:
-                    self.graph.add_edge(pfile, target_node, EdgeKind.PATCH_TARGET, patch.target)
+                    self.graph.add_edge(
+                        pfile, target_node, EdgeKind.PATCH_TARGET, patch.target
+                    )
                 return
 
-    def _resolve_import_base(self, mod: ModuleInfo, imp: ImportRef) -> tuple[str | None, str | None]:
-        """Resolve the base module of an ImportRef to (dotted_name, rel_path)."""
+    def _resolve_import_base(
+        self, mod: ModuleInfo, imp: ImportRef
+    ) -> tuple[str | None, str | None]:
+        """Resolve base module of `imp` to `(dotted_name, rel_path)`."""
         if imp.level == 0:
             if not imp.module:
                 return None, None
             return imp.module, self.index.module_to_file.get(imp.module)
 
-        # Relative import: try dotted resolution first
+        # Relative import: try dotted resolution first.
         dotted: str | None = None
         if mod.primary_module:
             pkg_parts = (
@@ -1057,7 +1192,7 @@ class _GraphBuilder:
                 if dotted and dotted in self.index.module_to_file:
                     return dotted, self.index.module_to_file[dotted]
 
-        # Filesystem fallback for relative imports (e.g. non-package test folders or sibling conftest)
+        # Filesystem fallback for relative imports in non-package folders.
         cur_dir = Path(mod.rel_path).parent
         for _ in range(imp.level - 1):
             cur_dir = cur_dir.parent
@@ -1171,7 +1306,7 @@ class _GraphBuilder:
                 self._symbol_cache[cache_key] = res
             return res
 
-        # 3. Direct submodule of this package (`pkg/symbol.py` or `pkg/symbol/__init__.py`)
+        # 3. Direct submodule of this package (`pkg/symbol.py` or init).
         if mod.is_package_init and mod.primary_module:
             sub_dotted = f"{mod.primary_module}.{symbol}"
             sub_file = self.index.module_to_file.get(sub_dotted)
@@ -1183,7 +1318,12 @@ class _GraphBuilder:
 
         # 4. Wildcard re-exports (`from .sub import *`)
         for imp in mod.imports:
-            if imp.scope == "module" and imp.is_from and "*" in imp.names and not imp.in_type_checking:
+            if (
+                imp.scope == "module"
+                and imp.is_from
+                and "*" in imp.names
+                and not imp.in_type_checking
+            ):
                 _, wild_file = self._resolve_import_base(mod, imp)
                 if wild_file is None or wild_file == module_file:
                     continue
@@ -1216,7 +1356,7 @@ class _GraphBuilder:
         seed_names: frozenset[str],
         seed_attrs: dict[str, frozenset[str]],
     ) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
-        """Transitively expand referenced names and attributes through intra-file helpers."""
+        """Expand referenced names and attributes via intra-file helpers."""
         cache_key = (mod.rel_path, seed_names)
         if cache_key in self._expanded_cache:
             cached_names, cached_attrs = self._expanded_cache[cache_key]
@@ -1296,5 +1436,13 @@ def build_graph(
     *,
     include_type_checking: bool = False,
 ) -> DependencyGraph:
-    """Build a unified DependencyGraph from a parsed ProjectIndex."""
+    """Build a unified `DependencyGraph` from a parsed `ProjectIndex`.
+
+    Args:
+        index: Parsed repository AST index.
+        include_type_checking: Include imports inside `if TYPE_CHECKING:`.
+
+    Returns:
+        Populated `DependencyGraph`.
+    """
     return _GraphBuilder(index, include_type_checking=include_type_checking).build()

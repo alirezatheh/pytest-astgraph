@@ -14,9 +14,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ruff mypy pytest
-      - run: pip install --no-deps -e .
-      - run: ruff check src tests benchmarks
+      - run: pip install -e ".[dev]"
+      - run: black --check --preview --enable-unstable-feature=string_processing src tests benchmarks local
+      - run: isort --check-only --profile=black --project=pytest_astgraph src tests benchmarks local
+      - run: >
+          flake8 --max-doc-length=79 --docstring-convention=google
+          --ignore=D100,D104,D105,D107,E203,E501,W503,ANN002,ANN003,ANN101,ANN102,ANN401
+          src tests benchmarks local
+      - run: bandit -r --severity-level=all --confidence-level=all src benchmarks local
+      - run: python local/precommit/check_no_inline_comments.py $(git ls-files '*.py')
+      - run: python local/precommit/check_python_file_guidelines.py $(git ls-files '*.py')
+      - run: python local/precommit/check_test_layout.py
+      - run: python local/precommit/check_markdown_guidelines.py $(git ls-files '*.md')
       - run: mypy src/pytest_astgraph
 
   test:
@@ -31,4 +40,4 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - run: pytest -v
+      - run: pytest --cov --cov-report=term-missing
