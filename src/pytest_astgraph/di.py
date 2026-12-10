@@ -1,9 +1,9 @@
 """Composition Root wiring `inject` DI bindings and CQRS Mediator handlers."""
 
 import importlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Self
 
 import inject
 
@@ -72,8 +72,8 @@ class DIContainer:
         for interface, implementation in self._bindings.items():
             binder.bind(interface, implementation)
 
-    def override(self, overrides: dict[type[Any], Any]) -> "DIContainer":
-        """Return a new `DIContainer` merging `overrides` over current bindings.
+    def override(self, overrides: dict[type[Any], Any]) -> Self:
+        """Return a new `DIContainer` with `overrides` merged in.
 
         Args:
             overrides: Interface-to-implementation replacements.
@@ -83,7 +83,7 @@ class DIContainer:
         """
         merged = dict(self._bindings)
         merged.update(overrides)
-        return DIContainer(merged)
+        return type(self)(merged)
 
 
 _active_container: DIContainer | None = None
@@ -99,7 +99,7 @@ def get_default_container() -> DIContainer:
 
 
 def register_handlers() -> None:
-    """Import all CQRS command and query modules to register Mediator handlers."""
+    """Import CQRS command and query modules to register Mediator handlers."""
     for module_name in _HANDLER_MODULES:
         importlib.import_module(module_name)
 
@@ -128,8 +128,8 @@ def ensure_configured(container: DIContainer | None = None) -> DIContainer:
 
 
 @contextmanager
-def override_dependencies(container: DIContainer) -> Iterator[DIContainer]:
-    """Temporarily replace `inject` bindings with `container` and restore after.
+def override_dependencies(container: DIContainer) -> Generator[DIContainer, None, None]:
+    """Temporarily replace `inject` bindings with `container` and restore.
 
     Args:
         container: Replacement `DIContainer` active inside the context.
