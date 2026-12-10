@@ -44,18 +44,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "bandit==1.9.4",
-    "black==26.3.1",
     "build==1.6.1",
-    "flake8==7.3.0",
-    "flake8-annotations==3.3.1",
-    "flake8-docstrings==1.7.0",
-    "isort==8.0.1",
-    "markdown-it-py==4.3.0",
     "mypy==2.4.1",
     "pre-commit==4.7.0",
     "pytest-cov==7.1.0",
-    "pyyaml==6.0.4",
     "radon==6.0.1",
 ]
 
