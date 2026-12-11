@@ -4,7 +4,7 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 
 ---
 
-## [0.1.0] - Initial Public Release
+## [Unreleased]
 
 ### Added
 - Pure 3-layer Clean Architecture (`domain`, `application`, `presentation`) with pure CQRS (`commands`, `queries`, `Mediator`).
