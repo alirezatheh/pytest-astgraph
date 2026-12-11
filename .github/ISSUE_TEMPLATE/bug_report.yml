@@ -1,0 +1,27 @@
+name: Bug Report
+description: Report an unexpected error, wrong result, or regression in pytest-astgraph
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Paste a minimal Python snippet or CLI command that reproduces the issue.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: "pytest-astgraph version, Python version, and OS (e.g. pytest-astgraph 0.1.0, Python 3.12, Linux)."
+    validations:
+      required: true

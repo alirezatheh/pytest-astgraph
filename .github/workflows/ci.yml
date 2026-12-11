@@ -21,6 +21,7 @@ jobs:
         run: pre-commit run --all-files --show-diff-on-failure
       - run: mypy src/pytest_astgraph
       - run: python local/devtools/complexity_report.py --output .complexity-report && rm -rf .complexity-report
+      - run: python -m build --outdir dist && rm -rf dist
 
   test:
     runs-on: ubuntu-latest
