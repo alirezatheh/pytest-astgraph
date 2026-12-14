@@ -6,6 +6,8 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 
 ## [Unreleased]
 
+---
+
 ## [0.1.1] - 2026-12-14
 
 ### Changed
