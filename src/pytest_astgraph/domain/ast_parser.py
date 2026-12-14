@@ -316,6 +316,7 @@ class _UsageCollector(ast.NodeVisitor):
         self.has_dynamic_getfixturevalue: bool = False
         self.local_imports: list[ImportRef] = []
         self._in_type_checking: bool = False
+        self._module_strings: set[str] = set()
 
     def visit_If(self, node: ast.If) -> None:
         """Track `TYPE_CHECKING` blocks while visiting `if` statements."""
@@ -388,6 +389,29 @@ class _UsageCollector(ast.NodeVisitor):
         if isinstance(node.ctx, ast.Load):
             self.used_names.add(node.id)
             self.bare_name_uses.add(node.id)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        """Record dotted strings that may name a module loaded by name.
+
+        Plugin registries such as Sphinx's built-in extension list load
+        modules from plain strings. Only exact project module names are
+        wired later, so other dotted strings are ignored.
+        """
+        value = node.value
+        if not isinstance(value, str) or value in self._module_strings:
+            return
+        parts = value.split(".")
+        if len(parts) >= 2 and all(p.isidentifier() for p in parts):
+            self._module_strings.add(value)
+            self.dynamic_imports.append(
+                DynamicImportRef(
+                    file=self.rel_path,
+                    lineno=node.lineno,
+                    kind="string_literal",
+                    literal_target=value,
+                    snippet=repr(value),
+                )
+            )
 
     def visit_Call(self, node: ast.Call) -> None:
         """Inspect calls for fixture lookups, dynamic imports, and patches."""

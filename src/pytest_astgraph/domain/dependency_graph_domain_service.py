@@ -568,11 +568,12 @@ class _GraphBuilder:
     def _wire_literal_dynamic_imports(self, mod: ModuleInfo, target_node: str) -> None:
         for dyn in mod.dynamic_imports:
             if dyn.literal_target:
+                prefix = "string" if dyn.kind == "string_literal" else "dynamic"
                 self._wire_dotted_module(
                     dyn.literal_target,
                     target_node,
                     EdgeKind.IMPORTS,
-                    f"dynamic:{dyn.literal_target}",
+                    f"{prefix}:{dyn.literal_target}",
                 )
 
     def _resolve_pytest_plugins(self, mod: ModuleInfo) -> list[str]:

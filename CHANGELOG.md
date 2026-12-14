@@ -9,6 +9,9 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 ### Changed
 - Clearer PyPI summary, shown in the official pytest plugin list.
 
+### Fixed
+- Modules loaded by name from a string (such as Sphinx's built-in extension list) are now dependencies, so changing them selects their tests.
+
 ---
 
 ## [0.1.0] - 2026-12-14

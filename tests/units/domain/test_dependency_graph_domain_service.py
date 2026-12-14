@@ -1212,3 +1212,36 @@ def test_subpackage_and_dotted_imports_reach_reexported_leaves(
     assert select_from_graph(graph, ["pkg/core.py"]).selected_items == [
         "tests/test_dotted.py::test_prompt"
     ]
+
+
+def test_module_named_in_string_is_a_dependency(tmp_path: Path) -> None:
+    """Modules loaded by name from a string registry are dependencies."""
+    _write(tmp_path, "app/__init__.py", "")
+    _write(tmp_path, "app/ext/__init__.py", "")
+    _write(tmp_path, "app/ext/code.py", "def setup(): return 1\n")
+    _write(tmp_path, "app/other.py", "V = 1\n")
+    _write(
+        tmp_path,
+        "app/application.py",
+        """
+import importlib
+
+BUILTIN = ("app.ext.code", "not.a.module", "app.ext.code")
+
+def load():
+    return [importlib.import_module(n) for n in BUILTIN]
+""",
+    )
+    _write(
+        tmp_path,
+        "tests/test_app.py",
+        "from app.application import load\ndef test_load(): assert load()\n",
+    )
+    graph = build_graph(parse_project(tmp_path))
+
+    assert select_from_graph(graph, ["app/ext/code.py"]).selected_items == [
+        "tests/test_app.py::test_load"
+    ]
+    assert select_from_graph(graph, ["app/other.py"]).selected_items == []
+    assert graph.unresolved_dynamic_imports[0].kind == "importlib.import_module"
+    assert len(graph.unresolved_dynamic_imports) == 1
