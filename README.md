@@ -1,4 +1,4 @@
-# Pytest-Astgraph
+# `pytest-astgraph`
 
 ![pytest-astgraph — Static Import + Fixture Graph Test Selection for pytest](https://raw.githubusercontent.com/alirezatheh/pytest-astgraph/main/docs/assets/social-preview.png)
 
