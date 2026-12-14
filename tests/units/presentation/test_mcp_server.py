@@ -172,6 +172,7 @@ def test_select_affected_tests_tool_validation_and_execution(
             "changed_files": ["src/app/core.py"],
             "granularity": "file",
             "explain": True,
+            "verbose": True,
         }
     )
     assert ok_file["isError"] is False
@@ -179,6 +180,19 @@ def test_select_affected_tests_tool_validation_and_execution(
     assert isinstance(structured, dict)
     assert structured["selected_files"] == ["tests/test_app.py"]
     assert "tests/test_app.py" in structured["explanations"]
+
+    compact = _call(
+        {
+            "repo_path": str(tmp_path),
+            "changed_files": ["src/app/core.py"],
+            "granularity": "file",
+        }
+    )["structuredContent"]
+    assert isinstance(compact, dict)
+    assert compact["pytest_args"] == ["tests/test_app.py"]
+    assert compact["selected_files"] == 1
+    assert "skipped_items" not in compact
+    assert "explanations" not in compact
 
 
 def test_explain_test_impact_tool_validation_and_modes(

@@ -1112,3 +1112,74 @@ def test_z():
 
     with pytest.raises(TargetNotFoundError):
         explain_from_graph(graph, "tests/missing.py")
+
+
+def test_deleted_module_found_through_relative_and_local_imports(
+    tmp_path: Path,
+) -> None:
+    """Deleted modules are traced through relative and local imports."""
+    _write(tmp_path, "pkg/__init__.py", "")
+    _write(tmp_path, "toplevel.py", "from . import _frames\n")
+    _write(tmp_path, "pkg/spinner.py", "from ._frames import FRAMES\n")
+    _write(tmp_path, "pkg/loader.py", "from . import _frames\n")
+    _write(tmp_path, "pkg/other.py", "V = 1\n")
+    _write(
+        tmp_path,
+        "tests/test_spinner.py",
+        "from pkg.spinner import FRAMES\ndef test_frames(): assert FRAMES\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_loader.py",
+        "from pkg import loader\ndef test_loader(): assert loader\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_local.py",
+        "def test_local():\n    from pkg._frames import FRAMES\n    assert FRAMES\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_other.py",
+        "from pkg.other import V\ndef test_other(): assert V\n",
+    )
+    graph = build_graph(parse_project(tmp_path))
+
+    res = select_from_graph(graph, ["pkg/_frames.py"])
+
+    assert not res.fallback_triggered
+    assert res.selected_files == [
+        "tests/test_loader.py",
+        "tests/test_local.py",
+        "tests/test_spinner.py",
+    ]
+
+
+def test_package_data_change_fails_open(tmp_path: Path) -> None:
+    """Non-Python files inside a package fail open unless inert or disabled."""
+    _write(tmp_path, "pkg/__init__.py", "")
+    _write(tmp_path, "pkg/core.py", "V = 1\n")
+    _write(tmp_path, "pkg/templates/page.html", "<p></p>\n")
+    _write(
+        tmp_path,
+        "tests/test_core.py",
+        "from pkg.core import V\ndef test_core(): assert V\n",
+    )
+    graph = build_graph(parse_project(tmp_path))
+
+    res = select_from_graph(graph, ["pkg/templates/page.html"])
+    assert res.fallback_triggered is True
+    assert "inside package pkg" in (res.fallback_reason or "")
+
+    for inert in ("pkg/py.typed", "pkg/core.pyi", "docs/index.md"):
+        res_inert = select_from_graph(graph, [inert])
+        assert res_inert.fallback_triggered is False, inert
+        assert res_inert.selected_files == [], inert
+
+    res_disabled = select_from_graph(
+        graph,
+        ["pkg/templates/page.html"],
+        fail_open_config=FailOpenConfig(fail_open_on_package_data=False),
+    )
+    assert res_disabled.fallback_triggered is False
+    assert res_disabled.selected_files == []

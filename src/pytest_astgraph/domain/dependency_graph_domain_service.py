@@ -1450,6 +1450,29 @@ def _is_root_conftest(rel_path: str, mod: ModuleInfo | None) -> bool:
     return bool(mod is not None and mod.is_conftest and "/" not in rel_path)
 
 
+# Files inside packages that cannot change test outcomes.
+_INERT_PACKAGE_FILE_PATTERNS: tuple[str, ...] = (
+    "*.pyi",
+    "py.typed",
+    "*.pyc",
+    "*.pyo",
+    "__pycache__/*",
+    ".gitignore",
+)
+
+
+def _package_data_owner(rel_path: str, graph: DependencyGraph) -> str | None:
+    """Return the package directory owning non-Python `rel_path`, if any."""
+    if rel_path.endswith(".py") or rel_path in graph.node_kinds:
+        return None
+    if _matches_sentinel(rel_path, _INERT_PACKAGE_FILE_PATTERNS) is not None:
+        return None
+    for parent in list(PurePosixPath(rel_path).parents)[:-1]:
+        if f"{parent.as_posix()}/__init__.py" in graph.index.modules:
+            return parent.as_posix()
+    return None
+
+
 def check_fail_open(
     changed_files: list[str],
     graph: DependencyGraph,
@@ -1493,6 +1516,14 @@ def check_fail_open(
                         reasons.append(f"pytest hooks ({hooks})")
                     joined = " and ".join(reasons)
                     return f"Root conftest.py with {joined} changed: {rel_path}"
+
+        if config.fail_open_on_package_data:
+            owner = _package_data_owner(rel_path, graph)
+            if owner is not None:
+                return (
+                    f"Non-Python file changed inside package {owner}: {rel_path} "
+                    "(package data may be loaded at runtime)"
+                )
 
     if config.fail_open_on_dynamic_imports and graph.unresolved_dynamic_imports:
         first = graph.unresolved_dynamic_imports[0]
@@ -1553,11 +1584,21 @@ def find_deleted_module_dependents(
         return seeds
 
     for rel_path, mod in graph.index.modules.items():
-        for imp in mod.imports:
-            if not imp.module:
+        local_imports = [
+            *(imp for fx in mod.fixtures for imp in fx.local_imports),
+            *(imp for item in mod.test_items for imp in item.local_imports),
+        ]
+        for imp in (*mod.imports, *local_imports):
+            base = resolve_relative_module(
+                mod.primary_module,
+                is_package_init=mod.is_package_init,
+                target_module=imp.module,
+                level=imp.level,
+            )
+            if not base:
                 continue
-            if imp.module in deleted_mod_names or any(
-                f"{imp.module}.{orig}" in deleted_mod_names for orig in imp.names
+            if base in deleted_mod_names or any(
+                f"{base}.{orig}" in deleted_mod_names for orig in imp.names
             ):
                 seeds.append(rel_path)
                 break

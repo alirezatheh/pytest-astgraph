@@ -147,11 +147,13 @@ def test_mcp_server_real_subprocess_stdio_roundtrip(tmp_path: Path) -> None:
         sel_res = sel_resp["result"]
         assert sel_res["isError"] is False
         sel_data = json.loads(sel_res["content"][0]["text"])
-        assert sel_data["selected_items"] == ["tests/test_billing.py::test_tax"]
-        assert sel_data["skipped_items"] == ["tests/test_billing.py::test_invoice"]
+        assert sel_data["pytest_args"] == ["tests/test_billing.py::test_tax"]
+        assert sel_data["selected_items"] == 1
+        assert sel_data["run_full_suite"] is False
+        assert "skipped_items" not in sel_data
         assert (
             "fixture: tax_service in tests/conftest.py"
-            in sel_data["explanations"]["tests/test_billing.py::test_tax"]["summary"]
+            in sel_data["explanations"]["tests/test_billing.py::test_tax"]
         )
 
         exp_resp = send_and_recv(

@@ -88,6 +88,14 @@ TOOLS: list[dict[str, Any]] = [
                     ),
                     "default": True,
                 },
+                "verbose": {
+                    "type": "boolean",
+                    "description": (
+                        "Return full selected/skipped file and item lists instead "
+                        "of the compact summary with ready-to-run `pytest_args`."
+                    ),
+                    "default": False,
+                },
             },
             "additionalProperties": False,
         },
@@ -154,7 +162,9 @@ def _jsonrpc_error(
 
 def _tool_success(payload: dict[str, Any]) -> dict[str, Any]:
     return {
-        "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+        "content": [
+            {"type": "text", "text": json.dumps(payload, separators=(",", ":"))}
+        ],
         "structuredContent": payload,
         "isError": False,
     }
@@ -190,6 +200,7 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
     include_working_tree = bool(arguments.get("include_working_tree", True))
     explain = bool(arguments.get("explain", False))
     fail_open = bool(arguments.get("fail_open", True))
+    verbose = bool(arguments.get("verbose", False))
     granularity_raw = str(arguments.get("granularity", "item"))
     if granularity_raw not in ("item", "file"):
         return _tool_error("Invalid parameter: 'granularity' must be 'item' or 'file'.")
@@ -216,7 +227,9 @@ def _call_select_affected_tests(arguments: dict[str, Any]) -> dict[str, Any]:
     except GitDiffError as exc:
         return _tool_error(str(exc))
 
-    return _tool_success(result.to_dict(include_explanations=explain))
+    if verbose:
+        return _tool_success(result.to_dict(include_explanations=explain))
+    return _tool_success(result.to_compact_dict(include_explanations=explain))
 
 
 def _call_explain_test_impact(arguments: dict[str, Any]) -> dict[str, Any]:

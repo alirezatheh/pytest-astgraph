@@ -30,6 +30,7 @@ class FailOpenConfig:
     sentinel_patterns: tuple[str, ...] = DEFAULT_SENTINEL_PATTERNS
     fail_open_on_root_conftest: bool = True
     fail_open_on_dynamic_imports: bool = False
+    fail_open_on_package_data: bool = True
 
     @classmethod
     def from_pyproject(
@@ -80,6 +81,7 @@ class FailOpenConfig:
             sentinel_patterns=sentinels,
             fail_open_on_root_conftest=root_cf,
             fail_open_on_dynamic_imports=dyn_fail,
+            fail_open_on_package_data=bool(cfg.get("fail_open_on_package_data", True)),
         )
 
 
@@ -194,4 +196,60 @@ class SelectionResult:
                 }
                 for target, edges in self.explanations.items()
             }
+        return payload
+
+    def pytest_args(self) -> list[str]:
+        """Return the shortest pytest targets that run exactly the selection.
+
+        Fully selected files collapse to their path; partially selected files
+        expand to node IDs. An empty list with `fallback_triggered` set means
+        "run the full suite"; without it, it means "no tests are impacted".
+        """
+        if self.fallback_triggered:
+            return []
+        partial_files = {item.split("::", 1)[0] for item in self.skipped_items}
+        args: list[str] = []
+        for test_file in self.selected_files:
+            if self.granularity == "file" or test_file not in partial_files:
+                args.append(test_file)
+            else:
+                prefix = f"{test_file}::"
+                args.extend(i for i in self.selected_items if i.startswith(prefix))
+        return args
+
+    def to_compact_dict(
+        self, *, include_explanations: bool = False, max_warnings: int = 5
+    ) -> dict[str, Any]:
+        """Serialize a token-efficient summary for agents and MCP clients.
+
+        Args:
+            include_explanations: Whether to include one-line explanations.
+            max_warnings: Maximum number of warnings to include verbatim.
+
+        Returns:
+            Dictionary with counts, the pytest targets to run, and diagnostics.
+        """
+        if self.fallback_triggered:
+            action = f"Run the full test suite ({self.fallback_reason})."
+        elif not self.selected_items and not self.selected_files:
+            action = "No tests are impacted by the changed files."
+        else:
+            action = "Run pytest with `pytest_args`."
+        payload: dict[str, Any] = {
+            "action": action,
+            "run_full_suite": self.fallback_triggered,
+            "pytest_args": self.pytest_args(),
+            "changed_files": self.changed_files,
+            "selected_items": len(self.selected_items),
+            "selected_files": len(self.selected_files),
+            "total_test_items": self.total_test_items,
+            "total_test_files": self.total_test_files,
+            "skipped_item_pct": round(self.skipped_item_ratio * 100.0, 1),
+            "fallback_reason": self.fallback_reason,
+            "warnings": self.warnings[:max_warnings],
+        }
+        if len(self.warnings) > max_warnings:
+            payload["warnings_truncated"] = len(self.warnings) - max_warnings
+        if include_explanations:
+            payload["explanations"] = dict(self.formatted_explanations)
         return payload
