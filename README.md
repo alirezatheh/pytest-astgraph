@@ -158,6 +158,8 @@ Each repository got 40 mutants that its own suite catches (seed 0, default `pyte
 
 **Where it saves little.** The reduction depends on how coupled the library is. `starlette`'s tests all go through `TestClient`, which imports most of the framework. When static analysis cannot prove a test is unaffected, it runs it.
 
+The write-up [Running only affected pytest tests: a mutation benchmark on 5 repos](https://alirezatheh.github.io/blog/mutation-testing-a-test-selector/) walks through the method, the misses, and a bug in `pytest-astgraph` that this benchmark found.
+
 ### Reproduce
 ```bash
 git clone https://github.com/pallets/click.git && cd click
