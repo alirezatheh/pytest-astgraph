@@ -1,12 +1,13 @@
-# `pytest-astgraph`
+# Pytest-Astgraph
+
+![pytest-astgraph — Static Import + Fixture Graph Test Selection for pytest](https://raw.githubusercontent.com/alirezatheh/pytest-astgraph/main/docs/assets/social-preview.png)
+
+[![CI](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/alirezatheh/pytest-astgraph/branch/main/graph/badge.svg)](https://codecov.io/gh/alirezatheh/pytest-astgraph)
+[![PyPI Version](https://img.shields.io/pypi/v/pytest-astgraph)](https://pypi.org/project/pytest-astgraph/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/pytest-astgraph)](https://pypi.org/project/pytest-astgraph/)
 
 **Run only the pytest tests your change can affect. No coverage database or recorded run, works on a cold CI runner, explains why each test was picked, and ships an MCP server so coding agents stop running the whole suite.**
-
-[![PyPI](https://img.shields.io/pypi/v/pytest-astgraph.svg)](https://pypi.org/project/pytest-astgraph/)
-[![CI](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](https://www.python.org/downloads/)
-[![Coverage 100%](https://img.shields.io/badge/coverage-100%25-brightgreen.svg)](docs/testing.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ![pytest-astgraph unified Python import and pytest fixture dependency graph demo](https://raw.githubusercontent.com/alirezatheh/pytest-astgraph/main/docs/assets/hero-demo.png)
 
