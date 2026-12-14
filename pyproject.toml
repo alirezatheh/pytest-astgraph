@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pytest-astgraph"
 version = "0.1.0"
-description = "Zero-DB stateless AST dependency graph combining Python imports and pytest fixtures for fast impact-based test selection, CLI inspection, and MCP integration."
+description = "Run only the pytest tests your change can break: static import and fixture graph, function-level selection, explains why each test was picked, built-in MCP server for coding agents. No coverage database."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
