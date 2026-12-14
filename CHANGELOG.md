@@ -6,10 +6,6 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 
 ## [Unreleased]
 
----
-
-## [Unreleased]
-
 ### Changed
 - Clearer PyPI summary, shown in the official pytest plugin list.
 
