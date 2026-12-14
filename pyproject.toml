@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-astgraph"
-version = "0.1.0"
+version = "0.1.1"
 description = "Run only the pytest tests your change can break: static import and fixture graph, function-level selection, explains why each test was picked, built-in MCP server for coding agents. No coverage database."
 readme = "README.md"
 license = "MIT"
@@ -94,7 +94,7 @@ warn_unused_configs = true
 files = ["src/pytest_astgraph"]
 
 [tool.bumpver]
-current_version = "0.1.0"
+current_version = "0.1.1"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit = false
 
