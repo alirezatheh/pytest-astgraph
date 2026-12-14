@@ -130,6 +130,8 @@ extra_sentinel_patterns = ["migrations/*.sql", "fixtures/schema.json"]
 ---
 
 ## Benchmarks
+![Share of test time skipped per change by pytest-astgraph, at test-function and test-file level, on five open-source repositories](https://raw.githubusercontent.com/alirezatheh/pytest-astgraph/main/docs/assets/benchmark-time-skipped.png)
+
 A test selector is only useful if it never drops a test that would have failed. Instead of trusting commit history, `benchmarks/mutation_benchmark.py` creates ground truth:
 
 1. Pick a random function in the library (not in tests) and insert `raise RuntimeError` as its first statement.
