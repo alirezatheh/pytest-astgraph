@@ -207,3 +207,33 @@ def test_plugin_preserves_inherited_and_outside_root_tests(
         str(outside_test),
     )
     result_out.assert_outcomes(deselected=1)
+
+
+def test_plugin_keeps_doctests_of_impacted_modules(
+    pytester: pytest.Pytester,
+) -> None:
+    """Source-module doctests follow the graph; non-Python doctests run."""
+    root = pytester.path
+    (root / "pkg").mkdir()
+    (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "pkg" / "core.py").write_text(
+        'def double(x):\n    """\n    >>> double(2)\n    4\n    """\n'
+        "    return x * 2\n",
+        encoding="utf-8",
+    )
+    (root / "pkg" / "user.py").write_text(
+        'from pkg.core import double\n\ndef quad(x):\n    """\n'
+        '    >>> quad(1)\n    4\n    """\n    return double(double(x))\n',
+        encoding="utf-8",
+    )
+    (root / "pkg" / "other.py").write_text(
+        'def one():\n    """\n    >>> one()\n    1\n    """\n    return 1\n',
+        encoding="utf-8",
+    )
+    (root / "guide.txt").write_text(">>> 1 + 1\n2\n", encoding="utf-8")
+
+    result = pytester.runpytest(
+        "--doctest-modules", "--doctest-glob=*.txt", "--astgraph-changed=pkg/core.py"
+    )
+
+    result.assert_outcomes(passed=3, deselected=1)

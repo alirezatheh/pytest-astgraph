@@ -142,6 +142,7 @@ class SelectionResult:
     fallback_reason: str | None = None
     explanations: dict[str, list[Edge]] = field(default_factory=dict)
     formatted_explanations: dict[str, str] = field(default_factory=dict)
+    impacted_modules: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     parse_time_ms: float = 0.0
     select_time_ms: float = 0.0

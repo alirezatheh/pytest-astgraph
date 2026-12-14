@@ -1183,3 +1183,32 @@ def test_package_data_change_fails_open(tmp_path: Path) -> None:
     )
     assert res_disabled.fallback_triggered is False
     assert res_disabled.selected_files == []
+
+
+def test_subpackage_and_dotted_imports_reach_reexported_leaves(
+    tmp_path: Path,
+) -> None:
+    """Subpackage and dotted-import attribute uses reach their leaves."""
+    _write(tmp_path, "pkg/__init__.py", "from .core import prompt\n")
+    _write(tmp_path, "pkg/core.py", "def prompt(): return 1\n")
+    _write(tmp_path, "pkg/impl.py", "V = 1\n")
+    _write(tmp_path, "pkg/sub/__init__.py", "from .leaf import Thing\n")
+    _write(tmp_path, "pkg/sub/leaf.py", "class Thing: ...\n")
+    _write(
+        tmp_path,
+        "tests/test_sub.py",
+        "from pkg import sub as s\ndef test_thing(): assert s.Thing\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_dotted.py",
+        "import pkg.impl\ndef test_prompt(): assert pkg.prompt()\n",
+    )
+    graph = build_graph(parse_project(tmp_path))
+
+    assert select_from_graph(graph, ["pkg/sub/leaf.py"]).selected_items == [
+        "tests/test_sub.py::test_thing"
+    ]
+    assert select_from_graph(graph, ["pkg/core.py"]).selected_items == [
+        "tests/test_dotted.py::test_prompt"
+    ]

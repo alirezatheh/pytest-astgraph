@@ -1,6 +1,6 @@
 # `pytest-astgraph`
 
-**Zero-DB, stateless AST dependency graph combining Python imports, package re-exports, and pytest `conftest.py`/fixture scoping for fast, explainable test selection.**
+**Run only the pytest tests your change can affect. No coverage database or recorded run, works on a cold CI runner, explains why each test was picked, and ships an MCP server so coding agents stop running the whole suite.**
 
 [![PyPI](https://img.shields.io/pypi/v/pytest-astgraph.svg)](https://pypi.org/project/pytest-astgraph/)
 [![CI](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/alirezatheh/pytest-astgraph/actions/workflows/ci.yml)
@@ -13,18 +13,19 @@
 ---
 
 ## Why `pytest-astgraph`?
-Existing Python test-impact selectors leave critical gaps on modern ephemeral CI runners and local git worktrees:
+Test-impact tools for Python fall into two families. Coverage-based tools record which code each test runs and need that recording to exist and stay fresh. Static tools read the source and need nothing, but usually stop at "this test file imports that module". `pytest-astgraph` is static, and goes one level deeper: it follows pytest fixtures and `conftest.py` scoping down to individual test functions.
 
-| Tool                  | Cold-Start (Zero DB)     | Source Imports & Re-Exports                             | `conftest.py` / `autouse` / Fixture Chains                                | Safe Fail-Open Sentinels | Shortest-Path Explain | Built-In MCP Server       |
-|-----------------------|:------------------------:|:-------------------------------------------------------:|:-------------------------------------------------------------------------:|:------------------------:|:---------------------:|:-------------------------:|
-| `pytest-testmon`      | No (SQLite coverage DB)  | Runtime coverage                                        | Runtime coverage                                                          | Partial                  | No                    | No                        |
-| `pytest-impact`       | Yes                      | No                                                      | Fixtures only                                                             | No                       | Limited               | No                        |
-| `snob`                | Yes                      | Imports only                                            | No                                                                        | No                       | No                    | No                        |
-| **`pytest-astgraph`** | **Yes (100% stateless)** | **Yes (incl. `__init__.py` re-exports & `mock.patch`)** | **Yes (dir scoping, `autouse`, chains, `usefixtures`, `pytest_plugins`)** | **Yes**                  | **Yes**               | **Yes (zero extra deps)** |
+| Tool                                                               | How it decides                       | Needs a recorded run | Selects                       | Explains why           | MCP server |
+|--------------------------------------------------------------------|--------------------------------------|:--------------------:|-------------------------------|:----------------------:|:----------:|
+| [`pytest-testmon`](https://github.com/tarpas/pytest-testmon)       | Runtime coverage                     | Yes (`.testmondata`) | Tests                         | No                     | No         |
+| [`pytest-tia`](https://github.com/breadMSA/pytest-tia)             | Runtime coverage, per-test map       | Yes (coverage map)   | Tests (method-level)          | Yes                    | No         |
+| [`pytest-impacted`](https://github.com/promptromp/pytest-impacted) | Static import graph + conftest rules | No                   | Test files                    | No                     | No         |
+| [`snob`](https://github.com/alexpasmantier/snob)                   | Static import graph (Rust)           | No                   | Test files                    | No                     | No         |
+| **`pytest-astgraph`**                                              | **Static imports + fixture graph**   | **No**               | **Test functions** (or files) | **Yes, shortest path** | **Yes**    |
 
 - **No coverage DB to maintain or corrupt**: Works identically on cold GitHub Actions runners, fresh containers, and ephemeral git worktrees.
 - **Unified Python + Pytest graph**: Understands both `from billing import compute_tax` re-exports through barrel `__init__.py` files *and* `conftest.py` directory-scoped fixtures, `autouse=True`, multi-hop fixture dependency chains, `@pytest.mark.usefixtures`, `@pytest.mark.parametrize` (including `indirect=True` / partial indirect), and `pytest_plugins`.
-- **Safe fail-open defaults**: Automatically falls back to the full test suite with an explicit reason when sentinel config files (`pyproject.toml`, `pytest.ini`, `setup.cfg`, lockfiles) or root `conftest.py` files containing `autouse` fixtures or pytest hooks (`pytest_configure`, `pytest_collection_modifyitems`, etc.) change.
+- **Safe fail-open defaults**: Automatically falls back to the full test suite with an explicit reason when sentinel config files (`pyproject.toml`, `pytest.ini`, `setup.cfg`, lockfiles), root `conftest.py` files containing `autouse` fixtures or pytest hooks (`pytest_configure`, `pytest_collection_modifyitems`, etc.), or non-Python files inside a package (templates, JSON, data files) change.
 - **Minimal runtime footprint**: Requires only `pytest>=8.0`, `typer>=0.12`, and the Python standard library; the core analyzer and built-in JSON-RPC 2.0 MCP stdio server use zero third-party dependencies.
 
 ---
@@ -93,8 +94,10 @@ astgraph graph --format dot > deps.dot
 ### 3. Built-in MCP Server (`astgraph mcp`)
 `pytest-astgraph` ships with a zero-dependency Model Context Protocol (MCP) stdio JSON-RPC 2.0 server exposing two tools:
 
-- `select_affected_tests(repo_path, diff_ref, include_working_tree, explain, changed_files, granularity, fail_open)`
+- `select_affected_tests(repo_path, diff_ref, include_working_tree, explain, changed_files, granularity, fail_open, verbose)`
 - `explain_test_impact(repo_path, changed_files, target, granularity)`
+
+`select_affected_tests` returns a compact answer by default: an `action`, `run_full_suite`, and `pytest_args` (fully selected files collapse to their path, partially selected files expand to node IDs), plus counts and warnings. On `rich`, one changed file costs about 1.5k tokens instead of 9k for the full lists. Pass `verbose: true` for every selected and skipped item.
 
 Add to your MCP client configuration (`.mcp.json` or `mcp.json`):
 
@@ -120,47 +123,52 @@ source_roots = ["src", "services/billing/src"]
 fail_open = true
 fail_open_on_root_conftest = true
 fail_open_on_dynamic_imports = false
+fail_open_on_package_data = true
 extra_sentinel_patterns = ["migrations/*.sql", "fixtures/schema.json"]
 ```
 
 ---
 
 ## Benchmarks
-![pytest-astgraph real-world open-source benchmark chart](https://raw.githubusercontent.com/alirezatheh/pytest-astgraph/main/docs/assets/benchmark-real-repos.png)
+A test selector is only useful if it never drops a test that would have failed. Instead of trusting commit history, `benchmarks/mutation_benchmark.py` creates ground truth:
 
-All numbers below were measured cold (zero cache, zero database) on Apple Silicon using `benchmarks/run_benchmark.py`.
+1. Pick a random function in the library (not in tests) and insert `raise RuntimeError` as its first statement.
+2. Run the **full** suite. Every test that newly fails is a test that must be selected. Failures that do not reproduce when the test runs alone (state leaked from an earlier test) are excluded.
+3. Ask `pytest-astgraph` which tests to run for that one changed file, and check every failing test is among them.
 
-For historical OSS git replays, each of the 20 most recent commits modifying both Python source/`conftest.py` files and test files is replayed; `pytest-astgraph` is given **only the non-test files** from the commit diff, and recall verifies whether every modified test file in that commit was selected.
+Each repository got 40 mutants that its own suite catches (seed 0, default `pytest` options, no doctests). Measured on an Apple M4 Pro, Python 3.13.
 
-| Repository                                                                                  | Static Items | Commits / Scenarios           | Cold Parse + Graph | Median Items Skipped | Peak Skipped | Ground-Truth Test File Recall |
-|---------------------------------------------------------------------------------------------|-------------:|------------------------------:|-------------------:|---------------------:|-------------:|------------------------------:|
-| `synthetic_monorepo` (6 packages, 7 `conftest.py`)                                          | 192          | 20 scenarios                  | **16.7 ms**        | **98.4%**            | 98.4%        | **100.0%**                    |
-| [`embeddings-benchmark/mteb`](https://github.com/embeddings-benchmark/mteb)                 | 757          | 20 real commits               | **1311.7 ms**      | **78.0%**            | **99.7%**    | 89.3%                         |
-| [`unit8co/darts`](https://github.com/unit8co/darts)                                         | 1,986        | 20 real commits               | **804.6 ms**       | **66.6%**            | **99.7%**    | 87.2%                         |
-| [`Nixtla/mlforecast`](https://github.com/Nixtla/mlforecast)                                 | 718          | 20 real commits               | **216.4 ms**       | **17.8%**            | **97.3%**    | **100.0%**                    |
-| [`huggingface/sentence-transformers`](https://github.com/huggingface/sentence-transformers) | 2,488        | 20 real commits               | **804.8 ms**       | 0.0%                 | **99.6%**    | **100.0%**                    |
-| [`encode/starlette`](https://github.com/encode/starlette)                                   | 84 files     | 20 real commits               | **153.1 ms**       | **24.1%**            | **99.4%**    | **100.0%**                    |
-| [`pallets/werkzeug`](https://github.com/pallets/werkzeug)                                   | 142 files    | 20 real commits (3 fail-open) | **194.0 ms**       | **45.5%**            | **98.9%**    | **100.0%**                    |
+| Repository                                                | Tests | Graph build | Mutants detected | Mutants with every failing test selected | Failing tests missed | Median tests skipped | Mean time skipped | Mean time skipped, file-level |
+|-----------------------------------------------------------|------:|------------:|:----------------:|:----------------------------------------:|---------------------:|---------------------:|------------------:|------------------------------:|
+| [`mahmoud/boltons`](https://github.com/mahmoud/boltons)   | 621   | 153 ms      | 40/40            | 40/40                                    | 0 of 235             | **97.5%**            | **93.9%**         | 93.8%                         |
+| [`pallets/werkzeug`](https://github.com/pallets/werkzeug) | 1,016 | 238 ms      | 40/40            | 36/40                                    | 6 of 429             | 6.8%                 | **71.3%**         | 21.0%                         |
+| [`Textualize/rich`](https://github.com/Textualize/rich)   | 981   | 324 ms      | 40/40            | 40/40                                    | 0 of 481             | 12.0%                | 28.3%             | 28.1%                         |
+| [`pallets/click`](https://github.com/pallets/click)       | 2,707 | 204 ms      | 40/40            | 39/40                                    | 1 of 6,995           | 11.1%                | 17.3%             | 1.4%                          |
+| [`encode/starlette`](https://github.com/encode/starlette) | 1,425 | 187 ms      | 40/40            | 40/40                                    | 0 of 2,720           | 0.0%                 | 11.4%             | 10.2%                         |
 
-**Honest static-analysis tradeoffs:**
+"Mutants detected" means at least one failing test was selected, so CI would still go red. "File-level" is the same selection rounded up to whole test files, which is what import-graph tools such as `pytest-impacted` and `snob` select. On `werkzeug` (71% vs 21%) and `click` (17% vs 1%), selecting individual test functions skips several times more test time than selecting whole files.
 
-- **Dynamic plugin/task registries (`mteb` 89.3%, `darts` 87.2% recall)**: Repositories that auto-discover tasks or models via `pkgutil.walk_packages` / `importlib.import_module` (for example `mteb`'s `test_task_quality.py` sweeping all dynamically registered tasks) cannot be traced purely from static `import` statements; enable `--astgraph-strict-dynamic` if you prefer fail-open whenever dynamic imports are present.
-- **Root barrel hub files (`sentence-transformers` 0.0% median, 99.6% peak)**: When a commit touches a central re-exported core class imported by every test module, `pytest-astgraph` intentionally fails safe and runs the full suite (preserving **100.0% recall**), while leaf evaluator/loss PRs skip up to **99.6%** of tests.
+**What it misses, and why.** All 7 missed tests fall into two cases that static analysis cannot see:
 
-### Reproduce Benchmarks Locally
+- **Code run in a subprocess.** `werkzeug`'s reloader and live-server tests and `click`'s `python -bb` test start a new interpreter, so the code they exercise is not reachable through imports (6 of the 7).
+- **Import-time failures through a package `__init__`.** When a module breaks at import time, every test that imports the package fails, including tests that never use that module. `pytest-astgraph` does not link every package import to every submodule, because that would select the whole suite for most changes; the broken import is still caught by the tests that use the module (1 of the 7: `werkzeug`'s `tests/test_security.py` failed to collect).
+
+**Where it saves little.** The reduction depends on how coupled the library is. `starlette`'s tests all go through `TestClient`, which imports most of the framework. When static analysis cannot prove a test is unaffected, it runs it.
+
+### Reproduce
 ```bash
-# Offline multi-package monorepo fixture benchmark (auto-cleans scratch dir)
-python benchmarks/run_benchmark.py --mode synthetic
-
-# Replay 20 real historical commits on any open-source repository
-python benchmarks/run_benchmark.py --mode git --clone https://github.com/unit8co/darts.git --commits 20
-python benchmarks/run_benchmark.py --mode git --clone https://github.com/pallets/werkzeug.git --commits 20
+git clone https://github.com/pallets/click.git && cd click
+python -m venv .venv && .venv/bin/pip install -e . pytest -e /path/to/pytest-astgraph
+.venv/bin/python /path/to/pytest-astgraph/benchmarks/mutation_benchmark.py \
+    --repo . --package src/click --mutants 40 --seed 0 --output click.json
 ```
+
+`benchmarks/run_benchmark.py` is also available to replay historical commits (`--mode git --clone <url>`) and to time a synthetic monorepo (`--mode synthetic`).
 
 ---
 
 ## How It Works
-`pytest-astgraph` follows three-layer Clean Architecture (`domain/`, `application/`, `presentation/`) with CQRS and an in-process `Mediator` — intentionally omitting `infrastructure/` and `repositories/` because the package has no database and uses only Python's standard library outside presentation frameworks (`pytest` and `typer`); see [docs/architecture.md](docs/architecture.md) for the layer map and dependency rule.
+Everything is computed from the source on each run: no database, no cache, and no imports of your code. Contributors can find the layer map in [docs/architecture.md](docs/architecture.md).
 
 1. **Pure AST Parsing & Project Scanning (`domain/ast_parser.py` & `application/queries/scan_project_query.py`)**: Auto-detects `src/`, flat, and nested monorepo source roots; parses absolute/relative imports, `TYPE_CHECKING` guards, `__init__.py` re-export bindings, `mock.patch` / `monkeypatch.setattr` string targets, dynamic import calls, `conftest.py` fixtures (including `autouse`, custom `name=`, scope, hooks), `pytest_plugins`, `@pytest.mark.usefixtures`, `request.getfixturevalue`, and `@pytest.mark.parametrize` (handling `indirect`).
 2. **Unified Graph, Serializers, & Fail-Open Domain Service (`domain/dependency_graph_domain_service.py` & `domain/graph_serializer.py`)**: Pure, zero-I/O dependency graph connecting source modules, symbol-aware `__init__.py` re-exports (avoiding barrel-file hub fan-out while still propagating direct `__init__.py` edits and wildcard/bare imports), directory-scoped `conftest.py` fixture hierarchies (including child shadowing & `super` overrides), fixture-to-fixture chains, fail-open policy evaluation, JSON/DOT serialization, and test items.

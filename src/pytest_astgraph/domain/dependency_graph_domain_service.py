@@ -943,7 +943,7 @@ class _GraphBuilder:
         if base_dotted:
             self._wire_ancestor_inits(base_dotted, target_node)
 
-        for orig, _local in imp.aliases:
+        for orig, local in imp.aliases:
             if orig == "*":
                 if base_file is not None:
                     bmod = self.index.modules[base_file]
@@ -961,7 +961,10 @@ class _GraphBuilder:
                     base_file=base_file,
                     base_dotted=base_dotted,
                     orig=orig,
+                    local=local,
                     target_node=target_node,
+                    used_attrs=used_attrs,
+                    bare_names=bare_names,
                     edge_kind=edge_kind,
                 )
             elif sub_file is not None:
@@ -986,29 +989,69 @@ class _GraphBuilder:
         if resolved_file is None:
             return
         self._wire_ancestor_inits(module_name, target_node)
+        local_name = imp.aliases[0][1] if imp.aliases else module_name.split(".", 1)[0]
+        top_name = module_name.split(".", 1)[0]
+        top_file = self.index.module_to_file.get(top_name)
+        if (
+            "." in module_name
+            and local_name == top_name
+            and top_file is not None
+            and self.index.modules[top_file].is_package_init
+        ):
+            # `import pkg.sub` binds `pkg`, so `pkg.attr` reaches its exports.
+            self._wire_package_attrs(
+                package_file=top_file,
+                module_name=top_name,
+                local_name=top_name,
+                target_node=target_node,
+                used_attrs=used_attrs,
+                bare_names=bare_names,
+                edge_kind=edge_kind,
+            )
         resolved_mod = self.index.modules[resolved_file]
         if not resolved_mod.is_package_init:
             self.graph.add_edge(resolved_file, target_node, edge_kind, module_name)
             return
 
         self.graph.add_edge(resolved_file, target_node, edge_kind, module_name)
-        local_name = imp.aliases[0][1] if imp.aliases else module_name.split(".", 1)[0]
-        if "." in module_name and local_name == module_name.split(".", 1)[0]:
+        if "." in module_name and local_name == top_name:
             self.graph.add_edge(
                 _closure_node(resolved_file), target_node, edge_kind, module_name
             )
             return
 
+        self._wire_package_attrs(
+            package_file=resolved_file,
+            module_name=module_name,
+            local_name=local_name,
+            target_node=target_node,
+            used_attrs=used_attrs,
+            bare_names=bare_names,
+            edge_kind=edge_kind,
+        )
+
+    def _wire_package_attrs(
+        self,
+        *,
+        package_file: str,
+        module_name: str,
+        local_name: str,
+        target_node: str,
+        used_attrs: dict[str, frozenset[str]],
+        bare_names: frozenset[str],
+        edge_kind: EdgeKind,
+    ) -> None:
+        """Wire `local_name.attr` uses of a package to their leaf modules."""
         attrs = used_attrs.get(local_name, frozenset())
         if local_name in bare_names or not attrs:
             self.graph.add_edge(
-                _closure_node(resolved_file), target_node, edge_kind, module_name
+                _closure_node(package_file), target_node, edge_kind, module_name
             )
             return
 
         needs_full_closure = False
         for attr in attrs:
-            status, leaf_file, via = self._resolve_symbol_in_module(resolved_file, attr)
+            status, leaf_file, via = self._resolve_symbol_in_module(package_file, attr)
             if status == "reexport":
                 detail = f"{attr} via {via[0]}" if via else attr
                 self.graph.add_edge(leaf_file, target_node, EdgeKind.REEXPORTS, detail)
@@ -1020,7 +1063,7 @@ class _GraphBuilder:
                 needs_full_closure = True
         if needs_full_closure:
             self.graph.add_edge(
-                _closure_node(resolved_file), target_node, edge_kind, module_name
+                _closure_node(package_file), target_node, edge_kind, module_name
             )
 
     def _wire_from_base_file(
@@ -1029,7 +1072,10 @@ class _GraphBuilder:
         base_file: str,
         base_dotted: str | None,
         orig: str,
+        local: str,
         target_node: str,
+        used_attrs: dict[str, frozenset[str]],
+        bare_names: frozenset[str],
         edge_kind: EdgeKind,
     ) -> None:
         bmod = self.index.modules[base_file]
@@ -1051,9 +1097,18 @@ class _GraphBuilder:
                     )
                 return
             if status == "submodule":
-                self.graph.add_edge(
-                    leaf_file, target_node, edge_kind, f"{base_dotted}.{orig}"
-                )
+                sub_dotted = f"{base_dotted}.{orig}"
+                self.graph.add_edge(leaf_file, target_node, edge_kind, sub_dotted)
+                if self.index.modules[leaf_file].is_package_init:
+                    self._wire_package_attrs(
+                        package_file=leaf_file,
+                        module_name=sub_dotted,
+                        local_name=local,
+                        target_node=target_node,
+                        used_attrs=used_attrs,
+                        bare_names=bare_names,
+                        edge_kind=edge_kind,
+                    )
                 return
             self.graph.add_edge(_closure_node(base_file), target_node, edge_kind, orig)
             return
@@ -1700,10 +1755,15 @@ def select_from_graph(
 
     selected_items_set: set[str] = set()
     selected_files_set: set[str] = set()
+    impacted_modules_set: set[str] = set()
 
     for node in visited:
         kind = graph.node_kinds.get(node)
-        if kind == NodeKind.TEST_ITEM:
+        if kind in (NodeKind.SOURCE, NodeKind.CONFTEST):
+            impacted_modules_set.add(node)
+        elif kind == NodeKind.PACKAGE_CLOSURE:
+            impacted_modules_set.add(node.removeprefix("closure:"))
+        elif kind == NodeKind.TEST_ITEM:
             selected_items_set.add(node)
             test_file = node.split("::", 1)[0]
             selected_files_set.add(test_file)
@@ -1753,6 +1813,7 @@ def select_from_graph(
         skipped_items=skipped_items,
         total_test_files=len(all_test_files),
         total_test_items=len(all_test_items),
+        impacted_modules=sorted(impacted_modules_set),
         granularity=granularity,
         fallback_triggered=False,
         fallback_reason=None,

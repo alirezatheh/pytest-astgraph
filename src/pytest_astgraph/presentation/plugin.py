@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
+from pytest_astgraph.domain.enums import NodeKind
+
 if TYPE_CHECKING:
     from pytest_astgraph.domain.selection import SelectionResult
 
@@ -241,13 +243,24 @@ class _AstGraphSessionPlugin:
             if self.result.graph is not None
             else set()
         )
+        node_kinds = (
+            self.result.graph.node_kinds if self.result.graph is not None else {}
+        )
+        impacted_modules = set(self.result.impacted_modules)
 
         selected: list[pytest.Item] = []
         deselected: list[pytest.Item] = []
 
         for item in items:
             rel_file, base_nodeid = self._normalize_item_ids(item)
-            if self.result.granularity == "file":
+            file_kind = node_kinds.get(rel_file)
+            if file_kind in (NodeKind.SOURCE, NodeKind.CONFTEST):
+                # Source-module doctests run when the module is impacted.
+                keep = rel_file in impacted_modules
+            elif Path(str(item.path)).suffix != ".py":
+                # Items from non-Python files (e.g. `.rst` doctests).
+                keep = True
+            elif self.result.granularity == "file":
                 keep = rel_file in selected_files_set
             elif base_nodeid in known_static_items:
                 keep = base_nodeid in selected_items_set
