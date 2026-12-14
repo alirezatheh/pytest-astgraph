@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-astgraph"
-version = "0.0.0"
+version = "0.1.0"
 description = "Zero-DB stateless AST dependency graph combining Python imports and pytest fixtures for fast impact-based test selection, CLI inspection, and MCP integration."
 readme = "README.md"
 license = "MIT"
@@ -94,7 +94,7 @@ warn_unused_configs = true
 files = ["src/pytest_astgraph"]
 
 [tool.bumpver]
-current_version = "0.0.0"
+current_version = "0.1.0"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit = false
 

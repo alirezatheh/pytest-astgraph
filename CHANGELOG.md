@@ -6,6 +6,8 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
 ### Added
 - Pure 3-layer Clean Architecture (`domain`, `application`, `presentation`) with pure CQRS (`commands`, `queries`, `Mediator`).
 - Unified Python AST + pytest fixture dependency graph supporting barrel `__init__.py` re-exports, `mock.patch` targets, `conftest.py` directory scoping, `autouse=True`, fixture chains, `@pytest.mark.usefixtures`, indirect `@pytest.mark.parametrize`, and `pytest_plugins`.
