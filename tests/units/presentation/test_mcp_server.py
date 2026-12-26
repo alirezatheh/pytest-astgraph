@@ -89,6 +89,13 @@ def test_handle_request_protocol_validation_and_notifications() -> None:
     tools_resp = handle_request({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})
     assert tools_resp is not None
     assert len(tools_resp["result"]["tools"]) == 2
+    for tool in tools_resp["result"]["tools"]:
+        assert tool["annotations"] == {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        }
 
     assert handle_request({"jsonrpc": "2.0", "method": "tools/call"}) is None
     bad_name = handle_request(

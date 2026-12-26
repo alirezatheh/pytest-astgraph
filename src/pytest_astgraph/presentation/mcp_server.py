@@ -23,6 +23,15 @@ SERVER_VERSION = "0.1.1"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
 
+# Both tools only read source files and git state, so hosts can skip
+# confirmation prompts before calling them.
+READ_ONLY_TOOL_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "select_affected_tests",
@@ -99,6 +108,7 @@ TOOLS: list[dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
+        "annotations": READ_ONLY_TOOL_ANNOTATIONS,
     },
     {
         "name": "explain_test_impact",
@@ -140,6 +150,7 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["changed_files"],
             "additionalProperties": False,
         },
+        "annotations": READ_ONLY_TOOL_ANNOTATIONS,
     },
 ]
 

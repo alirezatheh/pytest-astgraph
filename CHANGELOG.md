@@ -6,6 +6,9 @@ All notable changes to `pytest-astgraph` are documented in this file. The format
 
 ## [Unreleased]
 
+### Added
+- MCP tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on `select_affected_tests` and `explain_test_impact`, marking both as read-only.
+
 ---
 
 ## [0.1.1] - 2026-12-14
