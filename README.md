@@ -98,6 +98,8 @@ astgraph graph --format dot > deps.dot
 - `select_affected_tests(repo_path, diff_ref, include_working_tree, explain, changed_files, granularity, fail_open, verbose)`
 - `explain_test_impact(repo_path, changed_files, target, granularity)`
 
+Both tools are annotated as read-only, non-destructive, idempotent, and closed-world (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so MCP clients can call them without a confirmation prompt.
+
 `select_affected_tests` returns a compact answer by default: an `action`, `run_full_suite`, and `pytest_args` (fully selected files collapse to their path, partially selected files expand to node IDs), plus counts and warnings. On `rich`, one changed file costs about 1.5k tokens instead of 9k for the full lists. Pass `verbose: true` for every selected and skipped item.
 
 Add to your MCP client configuration (`.mcp.json` or `mcp.json`):
